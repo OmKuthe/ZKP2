@@ -1,38 +1,55 @@
 # backend/app/models/student.py
 """
-Student model - Stores student information
+Student model — the end user (a student doing an internship).
+
+Changes vs V1:
+  - Soft delete via `deleted_at`
+  - `password_hash` is now nullable (moved to `users.password_hash`
+    for unified auth; the legacy column is kept for backward compat
+    but should be deprecated)
+  - CHECK constraints for email format
 """
-from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, Boolean
-from sqlalchemy.sql import func
+from sqlalchemy import (
+    Column, Integer, String, Boolean, ForeignKey, CheckConstraint,
+)
 from sqlalchemy.orm import relationship
 
-from ..core.database import Base
+from .base import Base, TimestampMixin, SoftDeleteMixin
 
 
-class Student(Base):
+class Student(Base, TimestampMixin, SoftDeleteMixin):
     __tablename__ = "students"
 
     id = Column(Integer, primary_key=True, index=True)
-    student_id = Column(String, unique=True, index=True, nullable=False)  # e.g., "STU001"
-    name = Column(String, nullable=False)
-    email = Column(String, unique=True, index=True, nullable=False)
-    
-    # Company assignment
-    company_id = Column(Integer, ForeignKey("companies.id"), nullable=True)
-    
-    # Authentication
-    password_hash = Column(String, nullable=False)  # For login
-    
-    # Metadata
-    created_at = Column(DateTime(timezone=True), server_default=func.now())
-    is_active = Column(Boolean, default=True)
+    student_id = Column(String(64), unique=True, index=True, nullable=False)
+    name = Column(String(255), nullable=False)
+    email = Column(String(255), unique=True, index=True, nullable=False)
 
-    # Relationships
+    company_id = Column(
+        Integer, ForeignKey("companies.id", ondelete="SET NULL"),
+        nullable=True, index=True,
+    )
+
+    # Deprecated in favor of users.password_hash
+    password_hash = Column(String(255), nullable=True)
+
+    is_active = Column(Boolean, nullable=False, default=True, index=True)
+
+    # ---- Relationships ----
     company = relationship("Company", back_populates="students")
     sessions = relationship("Session", back_populates="student")
+    internships = relationship(
+        "Internship",
+        secondary="internship_assignments",
+        back_populates="students",
+    )
+    profile = relationship(
+        "StudentProfile", back_populates="student", uselist=False,
+    )
 
-    # Add this to Student model
-    internships = relationship("Internship", secondary="internship_assignments", back_populates="students")
+    __table_args__ = (
+        CheckConstraint("email LIKE '%@%'", name="ck_student_email_format"),
+    )
 
     def __repr__(self):
-        return f"<Student(id={self.id}, student_id='{self.student_id}', name='{self.name}')>"
+        return f"<Student(id={self.id}, student_id='{self.student_id}')>"

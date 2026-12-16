@@ -7,11 +7,11 @@ from .student import router as student_router
 from .manager import router as manager_router
 from .zk import router as zk_router
 from .wifi import router as wifi_router
-from .v2_devices import router as v2_devices_router
-from .v2_read import router as v2_read_router
-from .v2_challenges import router as v2_challenges_router
-from .v2_bulk import router as v2_bulk_router
-from .v2_reports import router as v2_reports_router  # Phase 3.3
+from .devices import router as v2_devices_router
+from .read import router as v2_read_router
+from .challenges import router as v2_challenges_router
+from .bulk import router as v2_bulk_router
+from .reports import router as v2_reports_router  # Phase 3.3
 
 __all__ = [
     "qr_router",

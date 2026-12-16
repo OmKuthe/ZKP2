@@ -1,0 +1,90 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Virtual environments
+venv/
+.venv/
+env/
+ENV/
+
+# Environment files — ⚠️ NEVER COMMIT
+.env
+.env.local
+.env.prod
+.env.*.local
+.env.*.prod
+!.env.example
+
+# Database files (local dev SQLite)
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+v2.db
+v2.db.backup
+
+# Test / coverage
+.pytest_cache/
+.coverage
+htmlcov/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+logs/
+
+# Node (used at deploy by nixpacks for snarkjs)
+node_modules/
+npm-debug.log*
+yarn-error.log*
+
+# Circuits — MUST be committed (server runs proof gen at runtime):
+#   qr_proof.circom, circuit_final.zkey, verification_key.json,
+#   qr_proof_js/qr_proof.wasm
+# Do NOT gitignore circuits/qr_proof/build/qr_proof_js/qr_proof.wasm
+# or circuits/qr_proof/build/circuit_final.zkey.
+
+# Optional: gitignore the huge circomlib checkout only (not needed at runtime,
+# only at circuit-compile time). If you want fresh clones to be able to recompile
+# circuits, keep this OFF:
+# circuits/qr_proof/circomlib/
+
+# Optional: intermediates — safe to ignore (not needed at runtime)
+circuits/qr_proof/qr_proof.r1cs
+circuits/qr_proof/qr_proof.sym
+circuits/qr_proof/build/qr_proof.r1cs
+circuits/qr_proof/build/qr_proof.sym
+circuits/qr_proof/build/circuit_0000.zkey
+circuits/qr_proof/build/circuit_0001.zkey
+
+# Alembic versions dir (unused — create_all is the schema path)
+alembic/versions/

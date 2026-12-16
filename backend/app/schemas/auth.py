@@ -1,6 +1,10 @@
 # backend/app/schemas/auth.py
 """
 Authentication schemas
+
+Step 1C: removed dead StudentCreate — a duplicate of schemas/student.py's
+  StudentCreate (different shape: required company_id). No route uses this
+  one; admin.py imports the schemas/student.py version.
 """
 from pydantic import BaseModel, EmailStr
 
@@ -17,12 +21,3 @@ class LoginResponse(BaseModel):
     token_type: str = "bearer"
     student_id: str
     name: str
-
-
-class StudentCreate(BaseModel):
-    """Create a new student"""
-    student_id: str
-    name: str
-    email: EmailStr
-    password: str
-    company_id: int

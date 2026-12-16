@@ -1,6 +1,11 @@
 # backend/app/main.py
 """
-ZKAttend Phase 2A - Main Application (with Phase 4 sweeper)
+ZKAttend backend entry point.
+
+Step 5 changes:
+  - CORS uses settings.CORS_ORIGINS (comma-separated env var).
+    In prod: must be explicit (no wildcard) — config fails-fast if not.
+    In local: default ["*"] for dev convenience.
 """
 import asyncio
 import logging
@@ -13,22 +18,28 @@ from .core.database import (
     engine, Base, _ensure_unique_active_session_index, SessionLocal,
 )
 from .models import (
-    Company, Student, Session, ContinuityCheck, Anomaly,
+    Company, Student, Session, Heartbeat, Anomaly,
     Internship, InternshipAssignment, WiFiTemplate, WiFiVerification,
 )
 from .api import router as api_router
 from .services.challenges import sweep_expired_challenges
+from .services.auto_logout import sweep_auto_logout
+
 
 logger = logging.getLogger(__name__)
 
 Base.metadata.create_all(bind=engine)
 _ensure_unique_active_session_index()
 
-app = FastAPI(title=settings.APP_NAME, version=settings.APP_VERSION, debug=settings.DEBUG)
+app = FastAPI(
+    title=settings.APP_NAME,
+    version=settings.APP_VERSION,
+    debug=settings.DEBUG,
+)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=settings.CORS_ORIGINS,   # ⭐ Step 5
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -37,24 +48,29 @@ app.add_middleware(
 app.include_router(api_router, prefix="/api")
 
 
-# ---------- Phase 4: challenge expiry sweeper ----------
-
+# ---------------------------------------------------------------
+# Background sweeper
+# ---------------------------------------------------------------
 _sweeper_task: asyncio.Task | None = None
 
 
 async def _challenge_sweeper():
     interval = max(5, settings.V2_CHALLENGE_SWEEP_INTERVAL_SEC)
-    logger.info(f"⏱  Challenge sweeper started (every {interval}s)")
+    logger.info(f"⏱  Sweeper started (every {interval}s)")
     try:
         while True:
             await asyncio.sleep(interval)
             try:
                 db = SessionLocal()
                 try:
-                    n = sweep_expired_challenges(db)
-                    if n:
+                    n_ch = sweep_expired_challenges(db)
+                    n_lo = sweep_auto_logout(db)
+                    if n_ch or n_lo:
                         db.commit()
-                        logger.info(f"⏱  Swept {n} expired challenge(s)")
+                        logger.info(
+                            f"⏱  Swept {n_ch} expired challenge(s), "
+                            f"auto-logged-out {n_lo} session(s)"
+                        )
                 except Exception as e:
                     db.rollback()
                     logger.exception(f"⚠️ Sweeper iteration failed: {e}")
@@ -63,18 +79,15 @@ async def _challenge_sweeper():
             except Exception as e:
                 logger.exception(f"⚠️ Sweeper outer error: {e}")
     except asyncio.CancelledError:
-        logger.info("⏱  Challenge sweeper cancelled")
+        logger.info("⏱  Sweeper cancelled")
         raise
 
 
 @app.on_event("startup")
 async def _start_sweeper():
     global _sweeper_task
-    if settings.V2_CHALLENGES_ENABLED:
-        _sweeper_task = asyncio.create_task(_challenge_sweeper())
-        logger.info("⏱  Challenge sweeper scheduled")
-    else:
-        logger.info("⏸  Challenge sweeper disabled (V2_CHALLENGES_ENABLED=false)")
+    _sweeper_task = asyncio.create_task(_challenge_sweeper())
+    logger.info("⏱  Sweeper scheduled")
 
 
 @app.on_event("shutdown")
@@ -89,96 +102,27 @@ async def _stop_sweeper():
         _sweeper_task = None
 
 
-# ---------- Health ----------
+# ---------------------------------------------------------------
+# Health
+# ---------------------------------------------------------------
+def _db_dialect() -> str:
+    return settings.DATABASE_URL.split("://", 1)[0]
+
 
 @app.get("/api/health")
 async def health_check():
-    return {"status": "healthy", "database": "sqlite"}
+    return {"status": "healthy", "database": _db_dialect()}
 
 
 @app.get("/")
 async def root():
-    return {"app": settings.APP_NAME, "version": settings.APP_VERSION, "status": "running"}
+    return {
+        "app": settings.APP_NAME,
+        "version": settings.APP_VERSION,
+        "status": "running",
+    }
 
 
 @app.get("/health")
 async def health():
-    return {"status": "healthy", "database": settings.DATABASE_URL.split("://")[0]}
-
-
-
-# # backend/app/main.py
-# """
-# ZKAttend Phase 2A - Main Application
-# """
-# from fastapi import FastAPI
-# from fastapi.middleware.cors import CORSMiddleware
-
-# from .core.config import settings
-# from .core.database import (
-#     engine,
-#     Base,
-#     _ensure_unique_active_session_index,
-# )
-
-# # Import all models so they get registered
-# from .models import (
-#     Company,
-#     Student,
-#     Session,
-#     ContinuityCheck,
-#     Anomaly,
-#     Internship,
-#     InternshipAssignment,
-#     WiFiTemplate,
-#     WiFiVerification,
-# )
-# # Import API router
-# from .api import router as api_router
-
-# # Create database tables
-# Base.metadata.create_all(bind=engine)
-
-# # Flaw #4: enforce at most one active session per student, at the DB level.
-# _ensure_unique_active_session_index()
-
-# # Initialize app
-# app = FastAPI(
-#     title=settings.APP_NAME,
-#     version=settings.APP_VERSION,
-#     debug=settings.DEBUG
-# )
-
-# # CORS middleware
-# app.add_middleware(
-#     CORSMiddleware,
-#     allow_origins=["*"],
-#     allow_credentials=False,
-#     allow_methods=["*"],
-#     allow_headers=["*"],
-# )
-
-# # Include API routes
-# app.include_router(api_router, prefix="/api")
-
-# @app.get("/api/health")
-# async def health_check():
-#     return {"status": "healthy", "database": "sqlite"}
-
-# @app.get("/")
-# async def root():
-#     """Health check endpoint"""
-#     return {
-#         "app": settings.APP_NAME,
-#         "version": settings.APP_VERSION,
-#         "status": "running"
-#     }
-
-
-# @app.get("/health")
-# async def health():
-#     """Detailed health check"""
-#     return {
-#         "status": "healthy",
-#         "database": settings.DATABASE_URL.split("://")[0]
-#     }
+    return {"status": "healthy", "database": _db_dialect()}

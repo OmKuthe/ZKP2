@@ -3,13 +3,18 @@
 Presence challenge lifecycle.
 
 Phase 4 model:
-    - A challenge is issued when WiFi fails twice for a session.
+    - A challenge is issued when WiFi fails (see routes/wifi.py).
     - It expires after REVERIFY_TIMEOUT_MIN.
     - Mobile responds with passed=true|false.
     - On fail (explicit or expiry): anomaly + session flagged.
 
 One challenge per session at a time — if a pending challenge already
 exists, `issue_challenge` is a no-op (returns the existing row).
+
+Step 3 changes:
+  - `_handle_challenge_failure` now writes the unified Anomaly shape:
+    no `resolved=` kwarg (column doesn't exist), lowercase severity
+    ("high", not "HIGH"), query dedupe by `Anomaly.status == "open"`.
 """
 from __future__ import annotations
 
@@ -71,7 +76,7 @@ def issue_challenge(
 
     challenge = PresenceChallenge(
         session_id=session.id,
-        device_id=None,  # populated below if we find a device
+        device_id=None,
         issued_at=_utc_naive(now),
         expires_at=_utc_naive(expires),
         status=ChallengeStatus.pending,
@@ -142,7 +147,6 @@ def respond_to_challenge(
     now = _utc_now()
 
     if now.timestamp() > challenge.expires_at.replace(tzinfo=timezone.utc).timestamp():
-        # Too late — flip to expired (sweeper will do the same, but be consistent)
         challenge.status = ChallengeStatus.expired
         challenge.responded_at = _utc_naive(now)
         _handle_challenge_failure(db, challenge, reason="responded_after_expiry", note=note)
@@ -187,7 +191,7 @@ def _handle_challenge_failure(
     if session.status == "active":
         session.status = "flagged"
 
-    # Anomaly — dedupe by (session, type, unresolved)
+    # Anomaly — dedupe by (session, type, status='open')
     existing = (
         db.query(Anomaly)
         .filter(
@@ -207,10 +211,9 @@ def _handle_challenge_failure(
             student_id=session.student_id,
             company_id=session.company_id,
             type="reverify_timeout",
-            severity="HIGH",
+            severity="high",       # lowercase — matches CheckConstraint
             description=desc,
-            resolved=False,
-            status="open",
+            status="open",          # unified status workflow
         ))
     else:
         existing.description = (existing.description or "") + "\n" + desc

@@ -1,16 +1,19 @@
-# backend/app/api/routes/v2_reports.py
+# backend/app/api/routes/reports.py
 """
-CSV report downloads.
+Report endpoints — CSV + IEEE attendance sheet.
 
-Two endpoints:
-    GET /v2/reports/student/{student_id}/sessions.csv?from=&to=
-    GET /v2/reports/internship/{internship_id}/attendance.csv?from=&to=
+Existing (kept):
+  GET /v2/reports/student/{student_id}/sessions.csv
+  GET /v2/reports/internship/{internship_id}/attendance.csv
 
-Both return Content-Type: text/csv with a Content-Disposition header
-that triggers a browser download.
+New (Step 5 — Form No-YI-03):
+  GET /v2/reports/ieee/student/{student_id}?internship_id=&from=&to=&format=html|csv
+      One student's IEEE attendance sheet. format=html (default) is print-ready;
+      format=csv returns per-day rows.
 
-`from` and `to` are optional ISO dates (YYYY-MM-DD). If absent, all
-sessions in the student's / internship's range are included.
+  GET /v2/reports/ieee/internship/{internship_id}?from=&to=
+      Bulk CSV — Layout B: one row per (student, date).
+      Column list: student_id, student_name, date, day_of_week, mark, has_session
 """
 from __future__ import annotations
 
@@ -21,7 +24,7 @@ from datetime import date, datetime, timedelta
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import StreamingResponse
+from fastapi.responses import HTMLResponse, StreamingResponse
 from sqlalchemy import desc
 from sqlalchemy.orm import Session as DBSession
 
@@ -29,18 +32,23 @@ from ...models import (
     Student, Session, Company, Internship, InternshipAssignment, Anomaly,
 )
 from ...core.database import get_db
+from ...services.attendance_report import (
+    build_student_report,
+    render_ieee_html,
+    render_student_csv,
+    render_internship_csv,
+)
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/v2/reports", tags=["v2-reports"])
+router = APIRouter(prefix="/v2/reports", tags=["reports"])
 
 
 # ---------------------------------------------------------------------------
-# Helpers
+# Helpers (existing session/attendance CSV)
 # ---------------------------------------------------------------------------
 
 def _csv_response(rows: list[list], header: list[str], filename: str) -> StreamingResponse:
-    """Build a StreamingResponse that is a properly formed CSV file."""
     buf = io.StringIO()
     writer = csv.writer(buf, quoting=csv.QUOTE_MINIMAL)
     writer.writerow(header)
@@ -73,7 +81,6 @@ def _fmt_date(v) -> str:
 
 
 def _verification_bool(v) -> str:
-    """'yes' / 'no' / '' for None."""
     if v is True:  return "yes"
     if v is False: return "no"
     return ""
@@ -88,7 +95,7 @@ def _apply_date_filter(q, column, from_date: Optional[date], to_date: Optional[d
 
 
 # ---------------------------------------------------------------------------
-# 1) Student sessions CSV
+# Existing — Student sessions CSV
 # ---------------------------------------------------------------------------
 
 @router.get("/student/{student_id}/sessions.csv")
@@ -98,7 +105,6 @@ async def student_sessions_csv(
     to_date: Optional[date] = Query(None, alias="to"),
     db: DBSession = Depends(get_db),
 ):
-    """Download all sessions for one student as CSV."""
     student = db.query(Student).filter(Student.student_id == student_id).first()
     if not student:
         raise HTTPException(status_code=404, detail=f"Student '{student_id}' not found")
@@ -141,7 +147,7 @@ async def student_sessions_csv(
 
 
 # ---------------------------------------------------------------------------
-# 2) Internship-wide attendance CSV
+# Existing — Internship-wide attendance CSV (session-level)
 # ---------------------------------------------------------------------------
 
 @router.get("/internship/{internship_id}/attendance.csv")
@@ -151,16 +157,10 @@ async def internship_attendance_csv(
     to_date: Optional[date] = Query(None, alias="to"),
     db: DBSession = Depends(get_db),
 ):
-    """
-    Download all sessions for every student in an internship as one CSV,
-    sorted by student then date. Includes student_id and name as the first
-    two columns so the file is self-describing.
-    """
     internship = db.query(Internship).filter(Internship.id == internship_id).first()
     if not internship:
         raise HTTPException(status_code=404, detail=f"Internship {internship_id} not found")
 
-    # Get all students assigned to this internship (active or historical)
     assignments = (
         db.query(InternshipAssignment)
         .filter(InternshipAssignment.internship_id == internship_id)
@@ -168,37 +168,28 @@ async def internship_attendance_csv(
     )
     student_ids = [a.student_id for a in assignments]
 
-    if not student_ids:
-        # Empty CSV with just headers — valid response
-        header = [
-            "student_id", "student_name", "session_id", "date",
-            "entry_time_utc", "exit_time_utc", "duration_minutes", "status",
-            "zkp_verified", "face_verified", "wifi_verified", "chain_verified",
-            "overall_verified", "anomaly_count",
-        ]
-        return _csv_response([], header, f"internship_{internship_id}_attendance.csv")
-
-    q = db.query(Session).filter(Session.student_id.in_(student_ids))
-    q = _apply_date_filter(q, Session.entry_time, from_date, to_date)
-    sessions = q.all()
-
-    # Map student_id (PK) → Student row for name lookup
-    students = db.query(Student).filter(Student.id.in_(student_ids)).all()
-    student_by_pk = {s.id: s for s in students}
-
-    # Sort by student_code then date descending
-    def sort_key(s):
-        st = student_by_pk.get(s.student_id)
-        return (st.student_id if st else "", s.entry_time or datetime.min)
-
-    sessions.sort(key=sort_key)
-
     header = [
         "student_id", "student_name", "session_id", "date",
         "entry_time_utc", "exit_time_utc", "duration_minutes", "status",
         "zkp_verified", "face_verified", "wifi_verified", "chain_verified",
         "overall_verified", "anomaly_count",
     ]
+
+    if not student_ids:
+        return _csv_response([], header, f"internship_{internship_id}_attendance.csv")
+
+    q = db.query(Session).filter(Session.student_id.in_(student_ids))
+    q = _apply_date_filter(q, Session.entry_time, from_date, to_date)
+    sessions = q.all()
+
+    students = db.query(Student).filter(Student.id.in_(student_ids)).all()
+    student_by_pk = {s.id: s for s in students}
+
+    def sort_key(s):
+        st = student_by_pk.get(s.student_id)
+        return (st.student_id if st else "", s.entry_time or datetime.min)
+
+    sessions.sort(key=sort_key)
 
     rows: list[list] = []
     for s in sessions:
@@ -227,3 +218,100 @@ async def internship_attendance_csv(
     filename = f"internship_{internship_id}{date_range}_attendance.csv"
 
     return _csv_response(rows, header, filename)
+
+
+# ---------------------------------------------------------------------------
+# NEW — IEEE single-student sheet (HTML or CSV)
+# ---------------------------------------------------------------------------
+
+@router.get("/ieee/student/{student_id}")
+async def ieee_student_sheet(
+    student_id: str,
+    internship_id: Optional[int] = Query(None, description="Defaults to the student's active internship"),
+    from_date: Optional[date] = Query(None, alias="from"),
+    to_date: Optional[date] = Query(None, alias="to"),
+    format: str = Query("html", pattern="^(html|csv)$"),
+    db: DBSession = Depends(get_db),
+):
+    """
+    Form No-YI-03 attendance sheet for one student.
+
+    - format=html (default): print-ready HTML
+    - format=csv: per-day rows (date, day_of_week, mark, has_session)
+    """
+    student = db.query(Student).filter(Student.student_id == student_id).first()
+    if not student:
+        raise HTTPException(status_code=404, detail=f"Student '{student_id}' not found")
+
+    # Resolve internship
+    if internship_id:
+        internship = db.query(Internship).filter(Internship.id == internship_id).first()
+    else:
+        assignment = (
+            db.query(InternshipAssignment)
+            .join(Internship)
+            .filter(
+                InternshipAssignment.student_id == student.id,
+                InternshipAssignment.is_active == True,
+            )
+            .first()
+        )
+        internship = (
+            db.query(Internship).filter(Internship.id == assignment.internship_id).first()
+            if assignment else None
+        )
+    if not internship:
+        raise HTTPException(status_code=404, detail="No internship found for this student")
+
+    company = db.query(Company).filter(Company.id == internship.company_id).first()
+    if not company:
+        raise HTTPException(status_code=404, detail="Company not found")
+
+    report = build_student_report(db, student, internship, company, from_date, to_date)
+
+    if format == "csv":
+        csv_body = render_student_csv(report)
+        filename = f"ieee_attendance_{student.student_id}.csv"
+        return StreamingResponse(
+            iter([csv_body]),
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+
+    # default: HTML
+    html = render_ieee_html(report)
+    return HTMLResponse(content=html)
+
+
+# ---------------------------------------------------------------------------
+# NEW — IEEE internship bulk CSV (Layout B: per student-day)
+# ---------------------------------------------------------------------------
+
+@router.get("/ieee/internship/{internship_id}")
+async def ieee_internship_bulk_csv(
+    internship_id: int,
+    from_date: Optional[date] = Query(None, alias="from"),
+    to_date: Optional[date] = Query(None, alias="to"),
+    db: DBSession = Depends(get_db),
+):
+    """
+    Bulk IEEE attendance CSV for an internship — one row per (student, date).
+
+    Columns: student_id, student_name, date, day_of_week, mark, has_session
+    """
+    internship = db.query(Internship).filter(Internship.id == internship_id).first()
+    if not internship:
+        raise HTTPException(status_code=404, detail=f"Internship {internship_id} not found")
+
+    company = db.query(Company).filter(Company.id == internship.company_id).first()
+    if not company:
+        raise HTTPException(status_code=404, detail="Company not found")
+
+    csv_body = render_internship_csv(db, internship, company, from_date, to_date)
+    filename = f"ieee_attendance_internship_{internship_id}.csv"
+
+    return StreamingResponse(
+        iter([csv_body]),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )

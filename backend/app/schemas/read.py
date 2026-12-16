@@ -1,14 +1,26 @@
-# backend/app/schemas_v2.py
-"""Pydantic v2 response models for V2 read endpoints (Phase 2)."""
+# backend/app/schemas/read.py
+"""
+Read-side response schemas.
+
+Consumed by app/api/routes/read.py (formerly v2_read.py).
+
+Field names must match the keyword arguments passed by read.py — do not
+rename without updating both sides.
+
+All models use from_attributes=True (Pydantic v2) so they can be built
+from ORM rows as well as from dicts.
+"""
 from __future__ import annotations
 
 from datetime import date, datetime
-from typing import List, Optional
+from typing import Optional, List, Dict
 
 from pydantic import BaseModel, ConfigDict
 
 
-# ---------- Session list item (History screen) ----------
+# ---------------------------------------------------------------------------
+# Session list (History tab)
+# ---------------------------------------------------------------------------
 
 class SessionListItem(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -18,19 +30,15 @@ class SessionListItem(BaseModel):
     internship_id: Optional[int] = None
     company_name: Optional[str] = None
     internship_name: Optional[str] = None
-
-    started_at: datetime
+    started_at: Optional[datetime] = None
     ended_at: Optional[datetime] = None
-    duration_minutes: int
-
-    status: str  # active | closed | flagged | abandoned
-
+    duration_minutes: int = 0
+    status: str
     zkp_verified: Optional[bool] = None
     face_verified: Optional[bool] = None
     wifi_verified: Optional[bool] = None
     chain_verified: Optional[bool] = None
     overall_verified: Optional[bool] = None
-
     anomaly_count: int = 0
 
 
@@ -41,24 +49,28 @@ class SessionListResponse(BaseModel):
     limit: int
 
 
-# ---------- Calendar ----------
+# ---------------------------------------------------------------------------
+# Calendar
+# ---------------------------------------------------------------------------
 
 class CalendarDay(BaseModel):
     day: date
     present: bool
-    session_count: int
-    verified_count: int
-    flagged_count: int
+    session_count: int = 0
+    verified_count: int = 0
+    flagged_count: int = 0
 
 
 class CalendarResponse(BaseModel):
     student_id: str
-    month: str  # "YYYY-MM"
+    month: str          # "YYYY-MM"
     timezone: str
     days: List[CalendarDay]
 
 
-# ---------- Session detail (drawer) ----------
+# ---------------------------------------------------------------------------
+# Session detail (admin drawer)
+# ---------------------------------------------------------------------------
 
 class VerificationEventItem(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -77,9 +89,9 @@ class HeartbeatItem(BaseModel):
     id: int
     sequence_num: int
     valid: bool
-    client_reported_at: Optional[datetime]
-    server_received_at: Optional[datetime]
-    backfilled: bool
+    client_reported_at: Optional[datetime] = None
+    server_received_at: Optional[datetime] = None
+    backfilled: bool = False
 
 
 class AnomalyItem(BaseModel):
@@ -90,21 +102,34 @@ class AnomalyItem(BaseModel):
     severity: str
     status: str
     description: Optional[str] = None
-    detected_at: datetime
+    detected_at: Optional[datetime] = None
     reviewed_at: Optional[datetime] = None
     reviewed_by: Optional[int] = None
     review_note: Optional[str] = None
 
 
+class ChallengeItem(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    session_id: int
+    status: str
+    issued_at: Optional[datetime] = None
+    expires_at: Optional[datetime] = None
+    responded_at: Optional[datetime] = None
+
+
 class SessionDetail(BaseModel):
     session: SessionListItem
-    events: List[VerificationEventItem]
-    heartbeats: List[HeartbeatItem]
-    anomalies: List[AnomalyItem]
-    challenges: List["ChallengeItem"]
+    events: List[VerificationEventItem] = []
+    heartbeats: List[HeartbeatItem] = []
+    anomalies: List[AnomalyItem] = []
+    challenges: List[ChallengeItem] = []
 
 
-# ---------- Anomalies (Flagged Sessions view) ----------
+# ---------------------------------------------------------------------------
+# Flagged Sessions (admin list)
+# ---------------------------------------------------------------------------
 
 class AnomalyRow(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -119,7 +144,7 @@ class AnomalyRow(BaseModel):
     severity: str
     status: str
     description: Optional[str] = None
-    detected_at: datetime
+    detected_at: Optional[datetime] = None
     reviewed_at: Optional[datetime] = None
 
 
@@ -128,32 +153,16 @@ class AnomalyListResponse(BaseModel):
     total: int
 
 
-class AnomalyReviewRequest(BaseModel):
-    action: str  # 'reviewed' | 'dismissed' | 'resolved'
-    note: Optional[str] = None
-
-
-# ---------- Challenges ----------
-
-class ChallengeItem(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    id: int
-    session_id: int
-    status: str
-    issued_at: datetime
-    expires_at: datetime
-    responded_at: Optional[datetime] = None
-
-
-# ---------- Analytics ----------
+# ---------------------------------------------------------------------------
+# Analytics
+# ---------------------------------------------------------------------------
 
 class LayerSuccessRate(BaseModel):
     layer: str
     attempts: int
     successes: int
     failures: int
-    success_rate: float  # [0, 1]
+    success_rate: float
 
 
 class AnalyticsSummary(BaseModel):
@@ -162,11 +171,7 @@ class AnalyticsSummary(BaseModel):
     total_sessions: int
     verified_sessions: int
     flagged_sessions: int
-    attendance_rate: float  # [0, 1]
-    anomaly_count_by_severity: dict  # {"low": n, "medium": n, ...}
-    anomaly_count_by_type: dict
-    layer_success_rates: List[LayerSuccessRate]
-
-
-# Rebuild forward refs
-SessionDetail.model_rebuild()
+    attendance_rate: float
+    anomaly_count_by_severity: Dict[str, int] = {}
+    anomaly_count_by_type: Dict[str, int] = {}
+    layer_success_rates: List[LayerSuccessRate] = []

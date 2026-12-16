@@ -23,12 +23,12 @@ from sqlalchemy.orm import Session as DBSession
 
 from ...models import (
     Student, Company, Internship, InternshipAssignment, Session,
-    Anomaly, ContinuityCheck,
+    Anomaly, Heartbeat,
     VerificationEvent, PresenceChallenge,
 )
 from ...core.database import get_db
 from ...core.config import settings
-from ...schemas_v2 import (
+from ...schemas.read import (
     SessionListItem, SessionListResponse,
     CalendarDay, CalendarResponse,
     SessionDetail, VerificationEventItem, HeartbeatItem, AnomalyItem,
@@ -262,9 +262,9 @@ async def get_session_detail(
     )
 
     heartbeats = (
-        db.query(ContinuityCheck)
-        .filter(ContinuityCheck.session_id == s.id)
-        .order_by(ContinuityCheck.sequence_num.asc())
+        db.query(Heartbeat)
+        .filter(Heartbeat.session_id == s.id)
+        .order_by(Heartbeat.sequence_num.asc())
         .all()
     )
 

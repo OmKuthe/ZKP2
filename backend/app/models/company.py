@@ -1,42 +1,55 @@
 # backend/app/models/company.py
 """
-Company model - Stores company information and geofence.
+Company model — the organization whose geofence bounds a student.
 
-V2 adds: timezone (IANA name) for calendar bucketing.
+Changes vs V1:
+  - `timezone` (was V2 ALTER, now native)
+  - `qr_master_secret` is now a cryptographically secure random string
+    (generated in the CRUD route, not derived from name)
+  - Soft delete via `deleted_at`
+  - CHECK constraints for enums
+
+Step 1B (rename): `geofence_radius_km` → `geofence_radius`.
+  Reverts to the original field name so `schemas/company.py` and
+  `routes/admin.py` (which all say `geofence_radius`) work unchanged.
 """
-from sqlalchemy import Column, Integer, String, Float, DateTime, Boolean
-from sqlalchemy.sql import func
+from sqlalchemy import (
+    Column, Integer, String, Float, Boolean, CheckConstraint,
+)
 from sqlalchemy.orm import relationship
 
-from ..core.database import Base
+from .base import Base, TimestampMixin, SoftDeleteMixin
 
 
-class Company(Base):
+class Company(Base, TimestampMixin, SoftDeleteMixin):
     __tablename__ = "companies"
 
     id = Column(Integer, primary_key=True, index=True)
-    name = Column(String, nullable=False, index=True)
-
-    # Geofence
+    name = Column(String(255), nullable=False, index=True)
     geofence_center_lat = Column(Float, nullable=False)
     geofence_center_lng = Column(Float, nullable=False)
-    geofence_radius = Column(Float, nullable=False)  # in kilometers
+    geofence_radius = Column(Float, nullable=False)   # km
 
-    # QR Secret
-    qr_master_secret = Column(String, nullable=False)
+    # Cryptographically secure random secret — generated in the CRUD route
+    qr_master_secret = Column(String(128), nullable=False)
 
-    # ---- V2 addition ----
-    timezone = Column(String(64), nullable=False, default="Asia/Kolkata", server_default="Asia/Kolkata")
+    # Timezone (moved from V2_COLUMN_EXTENSIONS)
+    timezone = Column(String(64), nullable=False, default="Asia/Kolkata")
 
-    # Metadata
-    created_at = Column(DateTime(timezone=True), server_default=func.now())
-    updated_at = Column(DateTime(timezone=True), onupdate=func.now())
-    is_active = Column(Boolean, default=True)
+    is_active = Column(Boolean, nullable=False, default=True, index=True)
 
-    # Relationships
-    students = relationship("Student", back_populates="company")
+    # ---- Relationships ----
+    students = relationship(
+        "Student", back_populates="company",
+        cascade="all, delete-orphan",
+    )
     sessions = relationship("Session", back_populates="company")
     internships = relationship("Internship", back_populates="company")
+
+    __table_args__ = (
+        CheckConstraint("geofence_radius > 0", name="ck_company_radius_positive"),
+        CheckConstraint("geofence_radius < 100", name="ck_company_radius_max"),
+    )
 
     def __repr__(self):
         return f"<Company(id={self.id}, name='{self.name}')>"

@@ -1,6 +1,10 @@
 # backend/app/schemas/qr.py
 """
 QR schemas for Phase 2A + Phase 2B
+
+Step 1C: removed dead VerifyContinuityRequest / VerifyContinuityResponse.
+  No route uses these; live continuity contract is in schemas/student.py
+  (ContinuityCheckRequest / ContinuityCheckResponse).
 """
 from pydantic import BaseModel, Field
 from typing import Optional
@@ -24,7 +28,7 @@ class EntryRequest(BaseModel):
     student_id: str = Field(..., description="Student ID")
     company_id: int = Field(..., description="Company ID")
     qr_token: str = Field(..., description="QR token to verify")
-    
+
     # These will be added in later phases
     qr_proof: Optional[dict] = Field(None, description="ZK proof of QR knowledge")
     gps_proof: Optional[dict] = Field(None, description="GPS geofence proof")
@@ -53,20 +57,3 @@ class ExitResponse(BaseModel):
     status: str
     message: str
     chain_verified: Optional[bool] = Field(None, description="Was the hash chain verified? (Phase 2B)")
-
-
-class VerifyContinuityRequest(BaseModel):
-    """Continuity check request - Phase 2B + 2C"""
-    session_id: str
-    hash_link: str  # Next hash chain link
-    hash_index: int  # Which link in the chain
-    environment_proof: Optional[dict] = None
-    timestamp: int
-
-
-class VerifyContinuityResponse(BaseModel):
-    """Continuity check response"""
-    verified: bool
-    next_check_seconds: int
-    message: str
-    current_index: Optional[int] = None

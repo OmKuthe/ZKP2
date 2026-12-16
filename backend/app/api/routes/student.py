@@ -1,8 +1,18 @@
 # backend/app/api/routes/student.py
 """
-Student endpoints - Entry, Exit, GPS verification with QR
-Includes Phase 2B: Counter-based Hash Chain
-Includes V2: verification_events, zkp_verifications, face_verifications
+Student endpoints - Entry, Exit, GPS verification with QR.
+Counter-based Hash Chain (Phase 2B).
+V2: verification_events, zkp_verifications, face_verifications.
+
+Step 4 changes:
+  - Chain-break (`verify_continuity` on invalid hash): creates a
+    `chain_break` anomaly, ends the current session (status='closed',
+    exit_time set, duration recorded), and returns a hint telling the
+    mobile app to call /student/reverify-geofence.
+  - New POST /student/reverify-geofence: runs the geofence ZKP again
+    and starts a fresh session on the same day (per W2).
+  - Fixed the missed `ContinuityCheck` reference in `complete_exit`
+    (used to crash the exit path).
 """
 from fastapi import APIRouter, HTTPException, Depends
 from sqlalchemy.orm import Session as DBSession
@@ -14,7 +24,7 @@ import logging
 
 from ...models import (
     Student, Internship, InternshipAssignment, Session, Company,
-    ContinuityCheck, Anomaly,
+    Heartbeat, Anomaly,
     # V2 models
     ZkpVerification, FaceVerification, VerificationEvent,
     VerificationLayer, VerificationEventType,
@@ -28,6 +38,8 @@ from ...schemas.student import (
     GPSVerificationResponse,
     ContinuityCheckRequest,
     ContinuityCheckResponse,
+    ReverifyGeofenceRequest,
+    ReverifyGeofenceResponse,
 )
 from ...services.qr_service import QRService
 from ...services.geofence import calculate_distance
@@ -37,7 +49,6 @@ from ...zk.proof_generator import generate_and_verify_proximity_proof
 router = APIRouter(prefix="/student", tags=["student"])
 logger = logging.getLogger(__name__)
 
-# ✅ Singleton QRService
 _qr_service = None
 
 
@@ -50,18 +61,11 @@ def get_qr_service():
 
 
 def _utc_naive() -> datetime:
-    """Return current UTC as a naive datetime (what SQLite stores)."""
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
 def _naive_utc_to_epoch(dt: datetime) -> int:
-    """
-    Epoch seconds for a naive datetime that holds UTC wall-clock time.
-
-    Never call .timestamp() directly on these values: Python treats naive
-    datetimes as machine-local time, which shifts results by the local
-    UTC offset (5h30m on an IST dev machine).
-    """
+    """Epoch seconds for a naive UTC datetime."""
     return int(dt.replace(tzinfo=timezone.utc).timestamp())
 
 
@@ -72,111 +76,74 @@ async def start_entry(
     request: GPSVerificationRequest,
     db: DBSession = Depends(get_db)
 ):
-    """
-    Step 1: Student sends GPS coordinates.
-    Server checks geofence using ZKP (privately).
-    """
+    """Step 1: GPS → geofence ZKP → QR challenge."""
     logger.info(f"📍 Start entry for student: {request.student_id}")
-    logger.info(f"📍 GPS received: lat={request.latitude}, lng={request.longitude}")
 
-    # 1. Get student
     student = db.query(Student).filter(Student.student_id == request.student_id).first()
     if not student:
         raise HTTPException(status_code=404, detail="Student not found")
 
-    # 2. Get active internship
     assignment = db.query(InternshipAssignment).join(Internship).filter(
         InternshipAssignment.student_id == student.id,
         Internship.status == "active",
         InternshipAssignment.is_active == True
     ).first()
-
     if not assignment:
         raise HTTPException(status_code=404, detail="No active internship found")
 
     internship = db.query(Internship).filter(Internship.id == assignment.internship_id).first()
     company = db.query(Company).filter(Company.id == internship.company_id).first()
-
     if not company:
         raise HTTPException(status_code=404, detail="Company not found")
 
-    logger.info(f"📍 Company: {company.name}, geofence center: ({company.geofence_center_lat}, {company.geofence_center_lng}), radius: {company.geofence_radius} km")
-
-    # 3. Check if student already has active session
     existing_session = db.query(Session).filter(
         Session.student_id == student.id,
         Session.status == "active"
     ).first()
-
     if existing_session:
         return {
             "verified": False,
             "message": "You already have an active session. Please exit first.",
-            "qr_data": None
+            "qr_data": None,
         }
 
-    # 4. First check: calculate actual distance (for debugging)
     actual_distance = calculate_distance(
         request.latitude, request.longitude,
         company.geofence_center_lat, company.geofence_center_lng
     )
-    logger.info(f"📊 Actual distance from company: {actual_distance:.4f} km")
-    logger.info(f"📊 Radius: {company.geofence_radius} km")
-    logger.info(f"📊 Is within radius: {actual_distance <= company.geofence_radius}")
+    logger.info(f"📊 Actual distance: {actual_distance:.4f} km, radius: {company.geofence_radius} km")
 
-    # If not within radius, return early with clear message
     if actual_distance > company.geofence_radius:
-        logger.warning(f"❌ Student is outside geofence: {actual_distance:.2f} km > {company.geofence_radius} km")
         return {
             "verified": False,
             "message": f"You are {actual_distance:.2f}km away from the company (radius: {company.geofence_radius}km).",
             "qr_data": None,
             "actual_distance": actual_distance,
-            "radius": company.geofence_radius
+            "radius": company.geofence_radius,
         }
 
-    # 5. ✅ Generate Proximity ZKP (privacy-preserving!)
     logger.info("🔐 Generating Proximity ZKP...")
-
     try:
         is_valid, message, proof, public_signals = generate_and_verify_proximity_proof(
             student_lat=request.latitude,
             student_lng=request.longitude,
             company_lat=company.geofence_center_lat,
             company_lng=company.geofence_center_lng,
-            radius_km=company.geofence_radius
+            radius_km=company.geofence_radius,
         )
-
-        logger.info(f"📊 ZKP Result: is_valid={is_valid}, message={message}")
-
         if not is_valid:
             logger.error(f"❌ Proximity proof failed: {message}")
-            return {
-                "verified": False,
-                "message": f"ZKP verification failed: {message}",
-                "qr_data": None
-            }
-
-        logger.info("✅ Proximity proof verified! Student is within geofence.")
-        logger.info(f"   Public signals: {public_signals}")
-
+            return {"verified": False, "message": f"ZKP verification failed: {message}", "qr_data": None}
     except Exception as e:
         logger.error(f"❌ ZKP generation error: {e}")
-        return {
-            "verified": False,
-            "message": f"ZKP error: {str(e)}",
-            "qr_data": None
-        }
+        return {"verified": False, "message": f"ZKP error: {str(e)}", "qr_data": None}
 
-    # 6. Generate QR challenge (for entry verification)
     qr_service = get_qr_service()
     challenge = qr_service.generate_challenge(
         student_id=request.student_id,
         company_id=company.id,
         purpose="entry"
     )
-
-    logger.info(f"✅ QR generated for {request.student_id}: {challenge.token[:8]}...")
 
     return {
         "verified": True,
@@ -187,12 +154,12 @@ async def start_entry(
             "token": challenge.token,
             "timestamp": challenge.timestamp,
             "expires_at": challenge.expires_at,
-            "purpose": "entry"
+            "purpose": "entry",
         },
         "zkp_verified": True,
         "public_signals": public_signals,
         "actual_distance": actual_distance,
-        "radius": company.geofence_radius
+        "radius": company.geofence_radius,
     }
 
 
@@ -203,14 +170,9 @@ async def complete_entry(
     request: StudentEntryRequest,
     db: DBSession = Depends(get_db)
 ):
-    """
-    Step 2: Student completes entry with QR verification.
-    Phase 2B: Generates seed and initializes counter.
-    V2: Emits zkp_verifications, face_verifications, verification_events rows.
-    """
+    """Step 2: QR + face result → creates session; emits V2 events."""
     logger.info(f"✅ Complete entry for student: {request.student_id}")
 
-    # 1. Verify QR token
     qr_service = get_qr_service()
     result = qr_service.verify_challenge(
         token=request.qr_token,
@@ -218,26 +180,20 @@ async def complete_entry(
         company_id=request.company_id,
         purpose="entry"
     )
-
     if not result.valid:
-        logger.error(f"❌ QR verification failed: {result.message}")
         raise HTTPException(status_code=400, detail=result.message)
 
-    # 2. Get student
     student = db.query(Student).filter(Student.student_id == request.student_id).first()
     if not student:
         raise HTTPException(status_code=404, detail="Student not found")
 
-    # 3. Check if already has active session
     existing = db.query(Session).filter(
         Session.student_id == student.id,
         Session.status == "active"
     ).first()
-
     if existing:
         raise HTTPException(status_code=400, detail="You already have an active session")
 
-    # 4. Look up active internship (V2: persist internship_id on session)
     assignment = db.query(InternshipAssignment).join(Internship).filter(
         InternshipAssignment.student_id == student.id,
         Internship.status == "active",
@@ -245,30 +201,20 @@ async def complete_entry(
     ).first()
     internship_id = assignment.internship_id if assignment else None
 
-    # 5. ✅ Generate seed and initialize counter
     hash_service = HashChainService()
     seed = hash_service.generate_seed()
-    logger.info(f"🔐 Hash chain seed generated: {seed[:16]}...")
 
     session_id = f"session_{uuid.uuid4().hex[:12]}"
     entry_time = int(time.time())
 
-    # ✅ Step 2: Face liveness result (optional, from client)
     face_verified = request.face_verified
     face_verified_at = _utc_naive() if face_verified is not None else None
-
-    if face_verified is True:
-        logger.info(f"✅ Face liveness verified for {request.student_id}")
-    elif face_verified is False:
-        logger.warning(f"⚠️ Face liveness FAILED for {request.student_id} (session still created)")
-    else:
-        logger.info(f"ℹ️ Face liveness not attempted for {request.student_id}")
 
     new_session = Session(
         session_id=session_id,
         student_id=student.id,
         company_id=request.company_id,
-        internship_id=internship_id,  # V2 field
+        internship_id=internship_id,
         entry_time=datetime.fromtimestamp(entry_time, tz=timezone.utc).replace(tzinfo=None),
         qr_token=request.qr_token,
         hash_chain_seed=seed,
@@ -277,7 +223,7 @@ async def complete_entry(
         check_interval_seconds=60,
         face_verified=face_verified,
         face_verified_at=face_verified_at,
-        status="active"
+        status="active",
     )
 
     db.add(new_session)
@@ -292,16 +238,10 @@ async def complete_entry(
         )
     db.refresh(new_session)
 
-    logger.info(f"✅ Session created: {session_id}")
-
-    # ============================================================
-    # V2 write paths (gated by V2_WRITE_EVENTS)
-    # ============================================================
     if settings.V2_WRITE_EVENTS:
         try:
             now_utc = datetime.now(timezone.utc)
 
-            # ZKP — reaching here means start-entry's ZKP passed (QR was issued)
             zkp = ZkpVerification(
                 session_id=new_session.id,
                 purpose="entry",
@@ -323,7 +263,6 @@ async def complete_entry(
                 source_id=zkp.id,
             ))
 
-            # Face (only if liveness was attempted)
             if face_verified is not None:
                 fv = FaceVerification(
                     session_id=new_session.id,
@@ -343,19 +282,17 @@ async def complete_entry(
                     source_id=fv.id,
                 ))
 
-            # Rollup flag on session
             new_session.zkp_verified = True
             db.commit()
-            logger.info(f"✅ V2 events written for session {session_id}")
         except Exception as e:
-            logger.error(f"⚠️ V2 event write failed (non-fatal, session still created): {e}")
+            logger.error(f"⚠️ V2 event write failed (non-fatal): {e}")
             db.rollback()
 
     return StudentEntryResponse(
         session_id=session_id,
         message="Entry verified successfully. Hash chain started.",
         entry_time=entry_time,
-        seed=seed
+        seed=seed,
     )
 
 
@@ -367,28 +304,21 @@ async def verify_continuity(
     db: DBSession = Depends(get_db)
 ):
     """
-    Verify continuity using counter-based approach.
-    Stores each heartbeat + emits V2 verification_event.
-    Flaw #9: detects heartbeat gaps (client silent for > 2 * interval).
+    Verify heartbeat hash + record. On invalid hash: chain_break anomaly +
+    session closed (Step 4) — mobile must call /reverify-geofence next.
     """
     logger.info(f"🔍 Continuity check for session: {request.session_id}")
 
-    # 1. Get session
     session = db.query(Session).filter(
         Session.session_id == request.session_id,
         Session.status == "active"
     ).first()
-
     if not session:
         raise HTTPException(status_code=404, detail="Active session not found")
-
     if not session.hash_chain_seed:
         raise HTTPException(status_code=400, detail="No hash chain seed found")
 
-    # 2. Get the next counter value
     next_counter = session.hash_counter + 1
-
-    # 3. Verify the provided hash
     hash_service = HashChainService()
     is_valid = hash_service.verify_hash(
         seed=session.hash_chain_seed,
@@ -396,9 +326,6 @@ async def verify_continuity(
         provided_hash=request.hash_link
     )
 
-    # ============================================================
-    # Flaw #9: heartbeat gap detection
-    # ============================================================
     now_ts = request.timestamp
     expected_interval = session.check_interval_seconds or 60
     max_gap = expected_interval * 2
@@ -410,34 +337,22 @@ async def verify_continuity(
     if session.last_hash_check is not None:
         last_ts = _naive_utc_to_epoch(session.last_hash_check)
         gap_seconds = now_ts - last_ts
-
         if gap_seconds > max_gap:
             gap_detected = True
-            if gap_seconds > expected_interval * 10:
-                gap_severity = "HIGH"
-            else:
-                gap_severity = "MEDIUM"
+            gap_severity = "high" if gap_seconds > expected_interval * 10 else "medium"
 
-            logger.warning(
-                f"⚠️ Continuity gap detected for session {request.session_id}: "
-                f"{gap_seconds}s since last check (expected ~{expected_interval}s, "
-                f"max tolerance {max_gap}s, severity={gap_severity})"
-            )
-
-    # 4. ✅ Store heartbeat in database (V2 columns)
     status = "verified" if is_valid else "failed"
     if not is_valid:
         message = "Hash chain verification failed"
     elif gap_detected:
         message = (
             f"Hash verified, but gap of {gap_seconds}s detected "
-            f"since last check (expected ~{expected_interval}s) — "
-            f"session flagged for review"
+            f"(expected ~{expected_interval}s, max tolerance {max_gap}s) — flagged"
         )
     else:
         message = "Hash chain verification passed"
 
-    check = ContinuityCheck(
+    check = Heartbeat(
         session_id=session.id,
         client_reported_at=datetime.fromtimestamp(request.timestamp, tz=timezone.utc).replace(tzinfo=None),
         server_received_at=_utc_naive(),
@@ -449,7 +364,7 @@ async def verify_continuity(
         backfilled=False,
     )
     db.add(check)
-    db.flush()  # get check.id for event
+    db.flush()
 
     if settings.V2_WRITE_EVENTS:
         db.add(VerificationEvent(
@@ -461,20 +376,60 @@ async def verify_continuity(
             source_id=check.id,
         ))
 
+    # ============================================================
+    # Step 4: chain break → anomaly + close session
+    # ============================================================
     if not is_valid:
         logger.warning(f"❌ Hash verification failed for session {request.session_id}")
         logger.warning(f"   Expected: {hash_service.get_hash(session.hash_chain_seed, next_counter)}")
         logger.warning(f"   Received: {request.hash_link}")
 
+        # 1) chain_break anomaly (deduped by ix_one_open_anomaly_per_session_type)
+        existing_anomaly = db.query(Anomaly).filter(
+            Anomaly.session_id == session.id,
+            Anomaly.type == "chain_break",
+            Anomaly.status == "open",
+        ).first()
+
+        if existing_anomaly is None:
+            db.add(Anomaly(
+                session_id=session.id,
+                student_id=session.student_id,
+                company_id=session.company_id,
+                type="chain_break",
+                severity="high",
+                description=(
+                    f"Hash chain verification failed at counter {next_counter}. "
+                    f"Session closed — student must re-verify geofence to start a new session."
+                ),
+                status="open",
+            ))
+
+        # 2) close the session (per W2: chain break ends session)
+        now_exit = datetime.now(timezone.utc).replace(tzinfo=None)
+        session.exit_time = now_exit
+        session.status = "closed"
+        session.chain_verified = False
+        try:
+            session.total_duration_seconds = (
+                now_exit - session.entry_time.replace(tzinfo=timezone.utc)
+            ).total_seconds()
+        except Exception:
+            session.total_duration_seconds = None
+
         db.commit()
+
         return ContinuityCheckResponse(
             verified=False,
-            message="Hash verification failed. Session flagged for review.",
-            next_check_seconds=session.check_interval_seconds or 60,
-            current_index=session.hash_counter
+            message=(
+                "Chain broken — session ended. "
+                "Call /student/reverify-geofence to start a new session."
+            ),
+            next_check_seconds=0,
+            current_index=session.hash_counter,
         )
 
-    # 5. Flaw #9: create Anomaly row for a detected gap (don't block, just record)
+    # Valid + gap → record continuity_gap anomaly (session stays active)
     if gap_detected:
         gap_anomaly = Anomaly(
             session_id=session.id,
@@ -487,31 +442,201 @@ async def verify_continuity(
                 f"(expected ~{expected_interval}s, max tolerance {max_gap}s). "
                 f"Counter moved {session.hash_counter} -> {next_counter}."
             ),
-            resolved=False,
-            status="open",  # V2 field
+            status="open",
         )
         db.add(gap_anomaly)
-        logger.warning(
-            f"🚨 Continuity gap anomaly recorded: "
-            f"session={request.session_id}, gap={gap_seconds}s, severity={gap_severity}"
-        )
 
-    # 6. Update session
     session.hash_counter = next_counter
     session.last_hash_check = datetime.fromtimestamp(request.timestamp, tz=timezone.utc).replace(tzinfo=None)
     db.commit()
 
-    logger.info(f"✅ Continuity check passed for session {request.session_id}")
-    logger.info(f"   Counter: {session.hash_counter}")
-
     return ContinuityCheckResponse(
         verified=True,
         message=(
-            f"Continuity verified successfully. Counter: {session.hash_counter}."
+            f"Continuity verified. Counter: {session.hash_counter}."
             + (f" ⚠️ Gap of {gap_seconds}s detected." if gap_detected else "")
         ),
         next_check_seconds=session.check_interval_seconds or 60,
-        current_index=session.hash_counter
+        current_index=session.hash_counter,
+    )
+
+
+# ==================== Re-verify Geofence (Step 4) ====================
+
+@router.post("/reverify-geofence", response_model=ReverifyGeofenceResponse)
+async def reverify_geofence(
+    request: ReverifyGeofenceRequest,
+    db: DBSession = Depends(get_db)
+):
+    """
+    Chain-break recovery: re-run geofence ZKP and start a fresh session.
+
+    Per W2:
+      - Student must NOT have an active session (the broken one was closed).
+      - ZKP is re-run server-side against the company geofence (per decision #6).
+      - On pass, a NEW session is created (fresh session_id, fresh seed,
+        same internship_id, face_verified recorded) — same-day continuation.
+      - Chain-break anomaly from the previous session remains open for admin.
+    """
+    logger.info(f"🔁 Re-verify geofence for student: {request.student_id}")
+
+    student = db.query(Student).filter(Student.student_id == request.student_id).first()
+    if not student:
+        raise HTTPException(status_code=404, detail="Student not found")
+
+    assignment = db.query(InternshipAssignment).join(Internship).filter(
+        InternshipAssignment.student_id == student.id,
+        Internship.status == "active",
+        InternshipAssignment.is_active == True,
+    ).first()
+    if not assignment:
+        raise HTTPException(status_code=404, detail="No active internship found")
+
+    internship = db.query(Internship).filter(Internship.id == assignment.internship_id).first()
+    company = db.query(Company).filter(Company.id == internship.company_id).first()
+    if not company:
+        raise HTTPException(status_code=404, detail="Company not found")
+
+    # No active session allowed (the broken one was already closed)
+    active = db.query(Session).filter(
+        Session.student_id == student.id,
+        Session.status == "active"
+    ).first()
+    if active:
+        raise HTTPException(
+            status_code=400,
+            detail="Active session in progress. Exit it first.",
+        )
+
+    actual_distance = calculate_distance(
+        request.latitude, request.longitude,
+        company.geofence_center_lat, company.geofence_center_lng
+    )
+    if actual_distance > company.geofence_radius:
+        return ReverifyGeofenceResponse(
+            verified=False,
+            message=f"You are {actual_distance:.2f}km away from the company (radius: {company.geofence_radius}km).",
+            actual_distance=actual_distance,
+            radius=company.geofence_radius,
+        )
+
+    try:
+        is_valid, message, proof, public_signals = generate_and_verify_proximity_proof(
+            student_lat=request.latitude,
+            student_lng=request.longitude,
+            company_lat=company.geofence_center_lat,
+            company_lng=company.geofence_center_lng,
+            radius_km=company.geofence_radius,
+        )
+        if not is_valid:
+            return ReverifyGeofenceResponse(
+                verified=False,
+                message=f"ZKP verification failed: {message}",
+                actual_distance=actual_distance,
+                radius=company.geofence_radius,
+            )
+    except Exception as e:
+        logger.error(f"❌ ZKP generation error: {e}")
+        return ReverifyGeofenceResponse(
+            verified=False,
+            message=f"ZKP error: {str(e)}",
+            actual_distance=actual_distance,
+            radius=company.geofence_radius,
+        )
+
+    # Pass — create fresh session
+    hash_service = HashChainService()
+    seed = hash_service.generate_seed()
+    session_id = f"session_{uuid.uuid4().hex[:12]}"
+    entry_time = int(time.time())
+
+    face_verified = request.face_verified
+    face_verified_at = _utc_naive() if face_verified is not None else None
+
+    new_session = Session(
+        session_id=session_id,
+        student_id=student.id,
+        company_id=company.id,
+        internship_id=internship.id,
+        entry_time=datetime.fromtimestamp(entry_time, tz=timezone.utc).replace(tzinfo=None),
+        qr_token=None,
+        hash_chain_seed=seed,
+        hash_counter=0,
+        hash_chain_length=100,
+        check_interval_seconds=60,
+        face_verified=face_verified,
+        face_verified_at=face_verified_at,
+        status="active",
+    )
+    db.add(new_session)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="Another active session exists — refresh and retry.",
+        )
+    db.refresh(new_session)
+
+    if settings.V2_WRITE_EVENTS:
+        try:
+            now_utc = datetime.now(timezone.utc)
+
+            zkp = ZkpVerification(
+                session_id=new_session.id,
+                purpose="reverify",
+                valid=True,
+                message="Re-verified geofence (server-side)",
+                public_signals=public_signals,
+                actual_distance=actual_distance,
+                radius=company.geofence_radius,
+                occurred_at=now_utc,
+            )
+            db.add(zkp)
+            db.flush()
+            db.add(VerificationEvent(
+                session_id=new_session.id,
+                layer=VerificationLayer.zkp,
+                event_type=VerificationEventType.success,
+                occurred_at=now_utc,
+                source_table="zkp_verifications",
+                source_id=zkp.id,
+            ))
+
+            if face_verified is not None:
+                fv = FaceVerification(
+                    session_id=new_session.id,
+                    event_type="reverify_liveness",
+                    passed=bool(face_verified),
+                    attempts=1,
+                    occurred_at=now_utc,
+                )
+                db.add(fv)
+                db.flush()
+                db.add(VerificationEvent(
+                    session_id=new_session.id,
+                    layer=VerificationLayer.face,
+                    event_type=VerificationEventType.success if face_verified else VerificationEventType.failure,
+                    occurred_at=now_utc,
+                    source_table="face_verifications",
+                    source_id=fv.id,
+                ))
+
+            new_session.zkp_verified = True
+            db.commit()
+        except Exception as e:
+            logger.error(f"⚠️ V2 event write failed (non-fatal): {e}")
+            db.rollback()
+
+    return ReverifyGeofenceResponse(
+        verified=True,
+        message="Geofence re-verified. New session started.",
+        session_id=session_id,
+        seed=seed,
+        entry_time=entry_time,
+        actual_distance=actual_distance,
+        radius=company.geofence_radius,
     )
 
 
@@ -522,17 +647,13 @@ async def get_continuity_checks(
     session_id: str,
     db: DBSession = Depends(get_db)
 ):
-    """Get all heartbeats for a session (V2: uses sequence_num, backfilled)."""
-    session = db.query(Session).filter(
-        Session.session_id == session_id
-    ).first()
-
+    session = db.query(Session).filter(Session.session_id == session_id).first()
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
 
-    checks = db.query(ContinuityCheck).filter(
-        ContinuityCheck.session_id == session.id
-    ).order_by(ContinuityCheck.sequence_num.asc()).all()
+    checks = db.query(Heartbeat).filter(
+        Heartbeat.session_id == session.id
+    ).order_by(Heartbeat.sequence_num.asc()).all()
 
     return {
         "session_id": session_id,
@@ -553,7 +674,7 @@ async def get_continuity_checks(
             }
             for c in checks
         ],
-        "total": len(checks)
+        "total": len(checks),
     }
 
 
@@ -564,7 +685,6 @@ async def start_exit(
     request: GPSVerificationRequest,
     db: DBSession = Depends(get_db)
 ):
-    """Step 1: Student sends GPS for exit verification."""
     logger.info(f"📍 Start exit for student: {request.student_id}")
 
     student = db.query(Student).filter(Student.student_id == request.student_id).first()
@@ -575,30 +695,20 @@ async def start_exit(
         Session.student_id == student.id,
         Session.status == "active"
     ).first()
-
     if not session:
-        return {
-            "verified": False,
-            "message": "No active session found. Please check in first.",
-            "qr_data": None
-        }
+        return {"verified": False, "message": "No active session found. Please check in first.", "qr_data": None}
 
     company = db.query(Company).filter(Company.id == session.company_id).first()
-
     if company:
         distance = calculate_distance(
             request.latitude, request.longitude,
             company.geofence_center_lat, company.geofence_center_lng
         )
-
-        is_within = distance <= company.geofence_radius
-
-        if not is_within:
-            logger.info(f"⚠️ Student is {distance:.2f}km away from company, but exit is still allowed")
+        if distance > company.geofence_radius:
             return {
                 "verified": True,
                 "message": f"You are {distance:.2f}km away from the company. Exit will still be recorded.",
-                "qr_data": None
+                "qr_data": None,
             }
 
     qr_service = get_qr_service()
@@ -607,8 +717,6 @@ async def start_exit(
         company_id=session.company_id,
         purpose="exit"
     )
-
-    logger.info(f"✅ Exit QR generated for {request.student_id}: {challenge.token[:8]}...")
 
     return {
         "verified": True,
@@ -619,8 +727,8 @@ async def start_exit(
             "token": challenge.token,
             "timestamp": challenge.timestamp,
             "expires_at": challenge.expires_at,
-            "purpose": "exit"
-        }
+            "purpose": "exit",
+        },
     }
 
 
@@ -631,13 +739,8 @@ async def complete_exit(
     request: StudentEntryRequest,
     db: DBSession = Depends(get_db)
 ):
-    """
-    Step 2: Student completes exit with auto-detected QR.
-    V2: canonicalizes status to closed/flagged, emits exit-chain event.
-    """
     logger.info(f"✅ Complete exit for student: {request.student_id}")
 
-    # 1. Verify QR
     qr_service = get_qr_service()
     result = qr_service.verify_challenge(
         token=request.qr_token,
@@ -645,60 +748,69 @@ async def complete_exit(
         company_id=request.company_id,
         purpose="exit"
     )
-
     if not result.valid:
         raise HTTPException(status_code=400, detail=result.message)
 
-    # 2. Get student
     student = db.query(Student).filter(Student.student_id == request.student_id).first()
     if not student:
         raise HTTPException(status_code=404, detail="Student not found")
 
-    # 3. Get active session
     session = db.query(Session).filter(
         Session.student_id == student.id,
         Session.status == "active"
     ).first()
-
     if not session:
         raise HTTPException(status_code=404, detail="No active session found")
 
-    # 4. ✅ Verify exit hash
     chain_verified = False
     if request.hash_chain_link and session.hash_chain_seed:
-        logger.info(f"🔐 Verifying exit hash...")
         hash_service = HashChainService()
         is_valid = hash_service.verify_exit_hash(
             seed=session.hash_chain_seed,
             provided_hash=request.hash_chain_link
         )
-
         if is_valid:
             chain_verified = True
-            logger.info(f"✅ Exit hash verified for session {session.session_id}")
-        else:
-            logger.warning(f"❌ Exit hash verification failed")
 
-    # 5. Close session (V2: canonical statuses)
+        # 5. Close session — Step 5: consistent chain-error handling
     exit_timestamp = int(time.time())
     duration_seconds = exit_timestamp - _naive_utc_to_epoch(session.entry_time)
 
     session.exit_time = datetime.fromtimestamp(exit_timestamp, tz=timezone.utc).replace(tzinfo=None)
-    session.status = "closed" if chain_verified else "flagged"
+    session.status = "closed"          # always closed on exit (see chain_break anomaly below)
     session.total_duration_seconds = duration_seconds
     session.chain_verified = chain_verified
 
+    # Step 5: bad exit hash → chain_break anomaly (deduped per open-per-type index)
+    if request.hash_chain_link and session.hash_chain_seed and not chain_verified:
+        existing_anom = db.query(Anomaly).filter(
+            Anomaly.session_id == session.id,
+            Anomaly.type == "chain_break",
+            Anomaly.status == "open",
+        ).first()
+        if existing_anom is None:
+            db.add(Anomaly(
+                session_id=session.id,
+                student_id=session.student_id,
+                company_id=session.company_id,
+                type="chain_break",
+                severity="high",
+                description=(
+                    "Exit hash verification failed. Session closed with "
+                    "chain_verified=false — flagged for admin review."
+                ),
+                status="open",
+            ))
+
     db.commit()
 
-    logger.info(f"✅ Session closed: {session.session_id}, Duration: {duration_seconds}s, Status: {session.status}")
-
-    # 6. V2: emit exit-chain event
     if settings.V2_WRITE_EVENTS:
         try:
             now_utc = datetime.now(timezone.utc)
-            last_hb = db.query(ContinuityCheck).filter(
-                ContinuityCheck.session_id == session.id
-            ).order_by(ContinuityCheck.sequence_num.desc()).first()
+            # Step 4 FIX: was ContinuityCheck — must be Heartbeat
+            last_hb = db.query(Heartbeat).filter(
+                Heartbeat.session_id == session.id
+            ).order_by(Heartbeat.sequence_num.desc()).first()
             if last_hb:
                 db.add(VerificationEvent(
                     session_id=session.id,
@@ -718,7 +830,7 @@ async def complete_exit(
         "duration_seconds": duration_seconds,
         "duration_minutes": duration_seconds // 60,
         "chain_verified": chain_verified,
-        "message": "Exit successful" + (" (hash chain verified)" if chain_verified else " (hash chain not verified)")
+        "message": "Exit successful" + (" (hash chain verified)" if chain_verified else " (hash chain not verified)"),
     }
 
 
@@ -729,9 +841,6 @@ async def get_student_dashboard(
     student_id: str,
     db: DBSession = Depends(get_db)
 ):
-    """Get student dashboard data"""
-    logger.info(f"📊 Dashboard requested for: {student_id}")
-
     student = db.query(Student).filter(Student.student_id == student_id).first()
     if not student:
         raise HTTPException(status_code=404, detail="Student not found")
@@ -745,13 +854,11 @@ async def get_student_dashboard(
     if assignment:
         internship = db.query(Internship).filter(Internship.id == assignment.internship_id).first()
         company = db.query(Company).filter(Company.id == internship.company_id).first()
-
         if internship:
             session = db.query(Session).filter(
                 Session.student_id == student.id,
                 Session.status == "active"
             ).first()
-
             active_internship = {
                 "internship_id": internship.id,
                 "company_name": company.name if company else "Unknown",
@@ -761,16 +868,16 @@ async def get_student_dashboard(
                 "is_paid": internship.is_paid,
                 "stipend_amount": internship.stipend_amount,
                 "can_start": not session,
-                "status_message": "Active session in progress" if session else "Ready to check in"
+                "status_message": "Active session in progress" if session else "Ready to check in",
             }
 
     return {
         "student": {
             "student_id": student.student_id,
             "name": student.name,
-            "email": student.email
+            "email": student.email,
         },
-        "active_internship": active_internship
+        "active_internship": active_internship,
     }
 
 
@@ -781,7 +888,6 @@ async def get_active_session(
     student_id: str,
     db: DBSession = Depends(get_db)
 ):
-    """Get active session for student"""
     student = db.query(Student).filter(Student.student_id == student_id).first()
     if not student:
         raise HTTPException(status_code=404, detail="Student not found")
@@ -790,7 +896,6 @@ async def get_active_session(
         Session.student_id == student.id,
         Session.status == "active"
     ).first()
-
     if not session:
         return {"active": False, "session": None}
 
@@ -800,8 +905,8 @@ async def get_active_session(
             "session_id": session.session_id,
             "entry_time": session.entry_time,
             "duration_minutes": int((time.time() - _naive_utc_to_epoch(session.entry_time)) / 60),
-            "hash_counter": session.hash_counter or 0
-        }
+            "hash_counter": session.hash_counter or 0,
+        },
     }
 
 
@@ -838,10 +943,8 @@ async def store_environment(
     request: dict,
     db: DBSession = Depends(get_db)
 ):
-    """Store environment commitment."""
     session_id = request.get("session_id")
     commitment = request.get("commitment")
-
     if not session_id or not commitment:
         return {"stored": False, "message": "Missing session_id or commitment"}
 
@@ -849,15 +952,11 @@ async def store_environment(
         Session.session_id == session_id,
         Session.status == "active"
     ).first()
-
     if not session:
         return {"stored": False, "message": "Active session not found"}
 
     session.environment_commitment = commitment
     db.commit()
-
-    logger.info(f"✅ Environment commitment stored for session {session_id}")
-
     return {"stored": True, "message": "Environment commitment stored successfully."}
 
 
@@ -866,10 +965,7 @@ async def verify_environment(
     request: dict,
     db: DBSession = Depends(get_db)
 ):
-    """Verify environment — always returns True for now."""
     session_id = request.get("session_id")
-    current_commitment = request.get("current_commitment")
-
     if not session_id:
         return {"verified": False, "overlap": 0.0, "message": "Missing session_id"}
 
@@ -877,15 +973,10 @@ async def verify_environment(
         Session.session_id == session_id,
         Session.status == "active"
     ).first()
-
     if not session:
         return {"verified": False, "overlap": 0.0, "message": "Active session not found"}
 
     if not session.environment_commitment:
         return {"verified": True, "overlap": 1.0, "message": "No reference environment — skipping check"}
 
-    return {
-        "verified": True,
-        "overlap": 0.8,
-        "message": "Environment check passed (low threshold mode)"
-    }
+    return {"verified": True, "overlap": 0.8, "message": "Environment check passed (low threshold mode)"}

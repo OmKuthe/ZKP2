@@ -1,6 +1,9 @@
 # backend/app/schemas/student.py
 """
 Student schemas
+
+Step 4: added ReverifyGeofenceRequest / ReverifyGeofenceResponse for the
+  new POST /student/reverify-geofence endpoint (chain-break recovery flow).
 """
 from pydantic import BaseModel, EmailStr
 from typing import Optional, Dict, Any, List
@@ -68,7 +71,6 @@ class StudentEntryRequest(BaseModel):
     # False = 3 attempts failed; session is still created per "don't lock out" rule
     face_verified: Optional[bool] = None
     # ---- V2 additions (optional; ignored by mobile until Phase 1c) ----
-    # Mobile can echo the ZKP result from start-entry to enrich the V2 row.
     zkp_public_signals: Optional[List[str]] = None
     zkp_actual_distance: Optional[float] = None
     zkp_radius: Optional[float] = None
@@ -94,6 +96,27 @@ class ContinuityCheckResponse(BaseModel):
     message: str
     next_check_seconds: int
     current_index: int
+
+
+# ---------- Step 4: Re-verify Geofence (chain-break recovery) ----------
+
+class ReverifyGeofenceRequest(BaseModel):
+    """Mobile sends GPS after a chain-break closes the session."""
+    student_id: str
+    latitude: float
+    longitude: float
+    face_verified: Optional[bool] = None
+
+
+class ReverifyGeofenceResponse(BaseModel):
+    """Result of re-verifying geofence + starting a fresh session."""
+    verified: bool
+    message: str
+    session_id: Optional[str] = None
+    seed: Optional[str] = None
+    entry_time: Optional[int] = None
+    actual_distance: Optional[float] = None
+    radius: Optional[float] = None
 
 
 # ==================== Environment Commitment ====================

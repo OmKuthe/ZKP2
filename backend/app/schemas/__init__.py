@@ -1,4 +1,12 @@
 # backend/app/schemas/__init__.py
+"""
+Schemas package — re-exports public symbols.
+
+Step 3: dropped VerifyContinuityRequest / VerifyContinuityResponse
+  (removed from schemas/qr.py in Step 1C — no route uses them).
+  Live continuity contract is schemas/student.py's
+  ContinuityCheckRequest / ContinuityCheckResponse.
+"""
 from .auth import LoginRequest, LoginResponse
 from .company import CompanyCreate, CompanyResponse
 from .student import StudentCreate, StudentResponse
@@ -10,8 +18,6 @@ from .qr import (
     EntryResponse,
     ExitRequest,
     ExitResponse,
-    VerifyContinuityRequest,
-    VerifyContinuityResponse,
 )
 from .admin import (
     CompanySummary,
@@ -30,7 +36,6 @@ from .internship import (
     InternshipAssignmentRequest,
     InternshipAssignmentResponse,
 )
-
 
 
 __all__ = [
@@ -53,8 +58,6 @@ __all__ = [
     "EntryResponse",
     "ExitRequest",
     "ExitResponse",
-    "VerifyContinuityRequest",
-    "VerifyContinuityResponse",
     # Admin
     "CompanySummary",
     "StudentSummary",
