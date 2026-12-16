@@ -3,10 +3,18 @@
  * Headless verification loop.
  * One call = one full cycle (continuity + Wi-Fi + challenge check).
  * The loop does NOT schedule itself — the caller owns the timer.
+ *
+ * Step 6 (mobile pass):
+ *   - Detects `session_closed: true` from /student/verify-continuity →
+ *     emits `onSessionEnded` → stops the loop. Dashboard listens and can
+ *     alert the user + stop the foreground service.
+ *   - ContinuityResult gains `sessionEnded: boolean` (default false).
+ *   - runCycleOnce short-circuits (skips wifi + challenge) when session
+ *     just closed — those calls would 404.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-import { studentAPI } from '../api/client';
+import { studentAPI, isSessionClosedResponse } from '../api/client';
 import { captureEnvironment } from '../native/environment';
 import { toAPList } from '../utils/commitment';
 import { getCounterHash } from '../utils/hashChain';
@@ -23,6 +31,8 @@ export interface ContinuityResult {
   counter: number;
   message: string;
   error?: string;
+  /** NEW: true iff this response means "chain broken, session closed". */
+  sessionEnded?: boolean;
 }
 
 export interface WifiResult {
@@ -69,6 +79,8 @@ export interface LoopListeners {
   onWifiResult?: (result: WifiResult) => void;
   onChallengePending?: (challenge: PendingChallengeInfo) => void;
   onCycleComplete?: (result: CycleResult) => void;
+  /** Fired once, when a continuity call returns session_closed: true. */
+  onSessionEnded?: (reason: string) => void;
 }
 
 // ============================================================
@@ -172,7 +184,7 @@ export function setWifiEnabled(enabled: boolean): void {
 }
 
 // ============================================================
-// Continuity check (unchanged)
+// Continuity check
 // ============================================================
 
 async function runContinuity(): Promise<ContinuityResult> {
@@ -194,8 +206,30 @@ async function runContinuity(): Promise<ContinuityResult> {
       verified: boolean;
       message: string;
       current_index: number;
+      session_closed?: boolean;
     };
 
+    // ── Chain break: session ended ──
+    if (isSessionClosedResponse(data)) {
+      console.warn(
+        `🔴 [verificationLoop] Session ended by chain break (was counter ${_config ? _counter : '?'})`
+      );
+      const result: ContinuityResult = {
+        attempted: true,
+        verified: false,
+        counter: nextCounter,
+        message: `⛔ Chain broken — session ended`,
+        sessionEnded: true,
+      };
+      _listeners.onContinuityResult?.(result);
+      _listeners.onSessionEnded?.(data.message || 'chain_break');
+
+      // Stop the loop — no further API calls to the closed session
+      stopLoop();
+      return result;
+    }
+
+    // ── Normal verified ──
     if (data.verified) {
       _counter = nextCounter;
       await persistCounter(_config.sessionId, nextCounter);
@@ -209,6 +243,7 @@ async function runContinuity(): Promise<ContinuityResult> {
       return result;
     }
 
+    // ── Failed but session still active ──
     const result: ContinuityResult = {
       attempted: true,
       verified: false,
@@ -231,7 +266,7 @@ async function runContinuity(): Promise<ContinuityResult> {
 }
 
 // ============================================================
-// Wi-Fi check (unchanged)
+// Wi-Fi check
 // ============================================================
 
 async function runWifi(): Promise<WifiResult> {
@@ -296,7 +331,7 @@ async function runWifi(): Promise<WifiResult> {
 }
 
 // ============================================================
-// Challenge check (NEW)
+// Challenge check
 // ============================================================
 
 async function runChallengeCheck(): Promise<ChallengeResult> {
@@ -334,7 +369,6 @@ async function runChallengeCheck(): Promise<ChallengeResult> {
 
     return { checked: true, pending: true, challenge };
   } catch (err: any) {
-    // A network error here is not fatal — just skip and retry next cycle
     console.log(
       `⚠️ [verificationLoop] Challenge check failed: ${err?.message || err}`
     );
@@ -397,9 +431,35 @@ export async function runCycleOnce(
   console.log(`🔁 [verificationLoop] Cycle start (${reason})`);
 
   try {
-    // Run all three in parallel — they're independent
-    const [continuity, wifi, challenge] = await Promise.all([
-      runContinuity(),
+    // Continuity first — if it ends the session, skip the rest (they'd 404).
+    const continuity = await runContinuity();
+
+    if (continuity.sessionEnded) {
+      const noopWifi: WifiResult = {
+        attempted: false,
+        verified: false,
+        score: 0,
+        anomaly: false,
+        message: 'Skipped — session ended',
+      };
+      const noopChallenge: ChallengeResult = {
+        checked: false,
+        pending: false,
+        error: 'session_ended',
+      };
+      const result: CycleResult = {
+        reason,
+        timestamp,
+        continuity,
+        wifi: noopWifi,
+        challenge: noopChallenge,
+      };
+      _listeners.onCycleComplete?.(result);
+      return result;
+    }
+
+    // Otherwise run the other two in parallel
+    const [wifi, challenge] = await Promise.all([
       runWifi(),
       runChallengeCheck(),
     ]);

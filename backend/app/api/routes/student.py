@@ -451,14 +451,15 @@ async def verify_continuity(
     db.commit()
 
     return ContinuityCheckResponse(
-        verified=True,
-        message=(
-            f"Continuity verified. Counter: {session.hash_counter}."
-            + (f" ⚠️ Gap of {gap_seconds}s detected." if gap_detected else "")
-        ),
-        next_check_seconds=session.check_interval_seconds or 60,
-        current_index=session.hash_counter,
-    )
+            verified=False,
+            message=(
+                "Chain broken — session ended. "
+                "Check in again to start a new session."
+            ),
+            next_check_seconds=0,
+            current_index=session.hash_counter,
+            session_closed=True,   # ← NEW
+        )
 
 
 # ==================== Re-verify Geofence (Step 4) ====================

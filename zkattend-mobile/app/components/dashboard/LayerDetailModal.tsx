@@ -9,6 +9,7 @@
  *
  * Parent owns data fetching. This component is presentation-only.
  */
+import { parseUtc } from '@/utils/datetime';
 import React from 'react';
 import {
   View,
@@ -53,24 +54,22 @@ interface LayerDetailModalProps {
 function formatTimestamp(iso: string | null): string {
   if (!iso) return '—';
   try {
-    const d = new Date(iso);
-    const date = d.toLocaleDateString([], {
+    const d = parseUtc(iso);
+    if (!d) return '—';
+    return d.toLocaleString([], {
       month: 'short',
       day: 'numeric',
-    });
-    const time = d.toLocaleTimeString([], {
       hour: '2-digit',
       minute: '2-digit',
     });
-    return `${date} · ${time}`;
-  } catch {
-    return '—';
-  }
+  }catch { return '—'; }
 }
 
 function formatCheckTime(iso: string): string {
   try {
-    return new Date(iso).toLocaleTimeString([], {
+    const d = parseUtc(iso);
+    if (!d) return '—';
+    return d.toLocaleTimeString([], {
       hour: '2-digit',
       minute: '2-digit',
     });
@@ -185,9 +184,9 @@ const WifiBody: React.FC<{
 
       <Text style={styles.explainer}>
         JSR similarity is computed against the Wi-Fi template captured at
-        check-in. A score below 0.700 means the surrounding access points no
-        longer match the enrolled fingerprint. Two consecutive failures
-        raise a MEDIUM anomaly; four escalate to HIGH.
+check-in. A score below 0.700 means the surrounding access points no
+longer match the enrolled fingerprint. Three consecutive failures
+raise a medium-severity anomaly; four escalate to high.
       </Text>
     </>
   );

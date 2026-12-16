@@ -1,11 +1,16 @@
 // app/types/navigation.ts
+/**
+ * Navigation param types.
+ *
+ * Step 6 (mobile pass): removed `QRScanner` route — that screen was dead
+ * (DashboardScreen handles QR via its own modal + auto-complete-entry).
+ */
 import { NavigatorScreenParams } from '@react-navigation/native';
 
 export type RootStackParamList = {
   Login: undefined;
   MainTabs: { screen?: string; params?: any } | undefined;
   FaceVerify: { challengeId?: number } | undefined;
-  QRScanner: { qrPayload?: any; purpose?: 'entry' | 'exit' } | undefined;
 };
 
 export type MainTabParamList = {
@@ -20,4 +25,3 @@ declare global {
     interface RootParamList extends RootStackParamList {}
   }
 }
-

@@ -14,6 +14,7 @@ import {
 
 import { studentAPI } from '../api/client';
 import { useRequiredStudentId } from '../context/StudentContext';
+import { parseUtc } from '@/utils/datetime';
 
 interface CalendarDay {
   day: string; // YYYY-MM-DD
@@ -51,7 +52,7 @@ const monthLabel = (date: Date): string =>
   date.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
 
 const todayKey = (): string => {
-  const n = new Date();
+  const n = parseUtc(new Date().toISOString())!;
   return `${n.getFullYear()}-${pad2(n.getMonth() + 1)}-${pad2(n.getDate())}`;
 };
 
@@ -268,6 +269,7 @@ const CalendarScreen = () => {
   // Day detail modal
   const renderDayModal = () => {
     if (!selectedDay) return null;
+    const selectedDate = parseUtc(`${selectedDay}T00:00:00Z`);
 
     return (
       <Modal
@@ -285,15 +287,13 @@ const CalendarScreen = () => {
             onPress={(e) => e.stopPropagation()}
           >
             <Text style={styles.modalTitle}>
-              {new Date(selectedDay + 'T00:00:00').toLocaleDateString(
-                undefined,
-                {
+              {selectedDate?.toLocaleDateString(undefined, {
                   weekday: 'long',
                   day: 'numeric',
                   month: 'long',
                   year: 'numeric',
-                }
-              )}
+                  timeZone: 'UTC',
+                }) ?? selectedDay}
             </Text>
 
             {loadingDay && (
@@ -315,16 +315,16 @@ const CalendarScreen = () => {
                 <View key={s.id} style={styles.modalSession}>
                   <View style={styles.modalSessionRow}>
                     <Text style={styles.modalSessionTime}>
-                      {new Date(s.started_at).toLocaleTimeString(undefined, {
+                      {parseUtc(s.started_at)?.toLocaleTimeString(undefined, {
                         hour: '2-digit',
                         minute: '2-digit',
-                      })}
+                      }) ?? '—'}
                       {' → '}
                       {s.ended_at
-                        ? new Date(s.ended_at).toLocaleTimeString(undefined, {
+                        ? parseUtc(s.ended_at)?.toLocaleTimeString(undefined, {
                             hour: '2-digit',
                             minute: '2-digit',
-                          })
+                          }) ?? '—'
                         : '…'}
                     </Text>
                     <View

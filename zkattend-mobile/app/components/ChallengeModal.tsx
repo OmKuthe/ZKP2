@@ -25,6 +25,7 @@ import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 
 import { RootStackParamList } from '../types/navigation';
 import { studentAPI } from '../api/client';
+import { parseUtc } from '@/utils/datetime';
 
 export interface PendingChallenge {
   challengeId: number;
@@ -42,18 +43,20 @@ interface Props {
 type NavProp = NativeStackNavigationProp<RootStackParamList>;
 
 function useCountdown(expiresAt: string): number {
-  const [remaining, setRemaining] = useState(() =>
-    Math.max(0, Math.floor((new Date(expiresAt).getTime() - Date.now()) / 1000))
-  );
+  const [remaining, setRemaining] = useState(() => {
+  const d = parseUtc(expiresAt);
+  if (!d) return 0;
+  return Math.max(0, Math.floor((d.getTime() - Date.now()) / 1000));
+});
 
   useEffect(() => {
-    const id = setInterval(() => {
-      setRemaining(
-        Math.max(0, Math.floor((new Date(expiresAt).getTime() - Date.now()) / 1000))
-      );
-    }, 1000);
-    return () => clearInterval(id);
-  }, [expiresAt]);
+  const id = setInterval(() => {
+    const d = parseUtc(expiresAt);
+    if (!d) { setRemaining(0); return; }
+    setRemaining(Math.max(0, Math.floor((d.getTime() - Date.now()) / 1000)));
+  }, 1000);
+  return () => clearInterval(id);
+}, [expiresAt]);
 
   return remaining;
 }

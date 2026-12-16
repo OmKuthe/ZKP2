@@ -3,6 +3,7 @@ import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../api/client';
 import { SeverityBadge, StatusBadge } from '../components/AnomalyBadge';
+import { parseUtc } from '../utils/datetime';
 
 const FlaggedSessions = () => {
   const [anomalies, setAnomalies] = useState([]);
@@ -139,7 +140,7 @@ const FlaggedSessions = () => {
                     <td className="py-2 px-3"><SeverityBadge severity={a.severity} /></td>
                     <td className="py-2 px-3"><StatusBadge status={a.status} /></td>
                     <td className="py-2 px-3 text-xs text-slate-500">
-                      {a.detected_at ? new Date(a.detected_at).toLocaleString() : '—'}
+                      {a.detected_at ? parseUtc(a.detected_at)?.toLocaleString() : '—'}
                     </td>
                     <td className="py-2 px-3">
                       {a.session_uuid ? (

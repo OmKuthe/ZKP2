@@ -6,7 +6,6 @@ import { StatusBar } from 'expo-status-bar';
 
 import LoginScreen from './app/screens/LoginScreen';
 import FaceVerifyScreen from './app/screens/FaceVerifyScreen';
-import QRScannerScreen from './app/screens/QRScannerScreen';
 import MainTabs from './app/navigation/MainTabs';
 import ChallengeModal, { PendingChallenge } from './app/components/ChallengeModal';
 import { StudentProvider, useStudent } from './app/context/StudentContext';
@@ -40,7 +39,6 @@ function RootNavigator() {
           <>
             <Stack.Screen name="MainTabs" component={MainTabs} />
             <Stack.Screen name="FaceVerify" component={FaceVerifyScreen} />
-            <Stack.Screen name="QRScanner" component={QRScannerScreen} />
           </>
         ) : (
           <Stack.Screen name="Login" component={LoginScreen} />

@@ -202,8 +202,19 @@ const DashboardScreen = ({ navigation, route }: DashboardScreenProps) => {
   const fetchContinuityChecks = async (sid: string) => {
     try {
       const response = await studentAPI.getContinuityChecks(sid);
-      if (!isMountedRef.current) return;
-      setContinuityChecks(response.data.checks || []);
+if (!isMountedRef.current) return;
+// Step 6: map backend fields (sequence_num, client_reported_at, hash, valid)
+// to the shape TrackingTimeline + LayerDetailModal expect.
+const mapped = (response.data.checks || []).map((c: any) => ({
+  id: c.id,
+  check_number: c.sequence_num,
+  check_time: c.client_reported_at,
+  status: c.status,
+  hash_link: c.hash,
+  hash_link_valid: c.valid,
+  message: c.message,
+}));
+setContinuityChecks(mapped);
       setEntryTime(response.data.entry_time || null);
       console.log(
         `📊 Fetched ${response.data.checks?.length || 0} continuity checks`
@@ -346,23 +357,37 @@ const DashboardScreen = ({ navigation, route }: DashboardScreenProps) => {
   }, []);
 
   function handleContinuityResult(result: ContinuityResult): void {
-    if (!isMountedRef.current) return;
-    setContinuityStatus(result.verified ? 'verified' : 'failed');
-    setVerificationLogs((prev) => [
-      ...prev,
-      {
-        time: new Date().toLocaleTimeString(),
-        counter: result.counter,
-        status: result.verified ? 'success' : 'failed',
-        message: result.message,
-      },
-    ]);
-    if (result.verified) {
-      setCounter(result.counter);
-      setNextCheckIn(60);
-      if (sessionIdRef.current) fetchContinuityChecks(sessionIdRef.current);
+  if (!isMountedRef.current) return;
+  setContinuityStatus(result.verified ? 'verified' : 'failed');
+  setVerificationLogs((prev) => [
+    ...prev,
+    {
+      time: new Date().toLocaleTimeString(),
+      counter: result.counter,
+      status: result.verified ? 'success' : 'failed',
+      message: result.message,
+    },
+  ]);
+  if (result.verified) {
+    setCounter(result.counter);
+    setNextCheckIn(60);
+    if (sessionIdRef.current) fetchContinuityChecks(sessionIdRef.current);
+  }
+  // Step 6: chain break — the loop stopped itself. Stop the service too +
+  // tell the user. The 90s loadActiveSession poll will clear session state.
+  if (result.sessionEnded) {
+    stopEverything('loop_stopped').catch((err) =>
+      console.error('❌ stopEverything after chain break failed:', err)
+    );
+    if (isMountedRef.current) {
+      Alert.alert(
+        'Session Ended',
+        'Your session was closed because the verification chain broke. You can check in again to start a new session.',
+        [{ text: 'OK' }]
+      );
     }
   }
+}
 
   function handleWifiResult(result: WifiResult): void {
     if (!isMountedRef.current) return;
@@ -402,7 +427,7 @@ const DashboardScreen = ({ navigation, route }: DashboardScreenProps) => {
     console.log(`🔔 Foreground service stopped (${reason})`);
   }
 
- function buildLoopListeners() {
+function buildLoopListeners() {
   return {
     onContinuityResult: handleContinuityResult,
     onWifiResult: handleWifiResult,
@@ -410,9 +435,20 @@ const DashboardScreen = ({ navigation, route }: DashboardScreenProps) => {
       console.log(`🎯 Dashboard: challenge #${challenge.challengeId} pending`);
       challengeBus.emit(challenge);
     },
+    onSessionEnded: (reason: string) => {
+      console.warn(`🔴 Dashboard: session ended — ${reason}`);
+      // The loop already stopped itself. Clear local chain state so the
+      // next loadActiveSession poll snaps to "Not checked in" cleanly.
+      if (sessionIdRef.current) clearChainData(sessionIdRef.current);
+      if (countdownTimerRef.current) {
+        clearInterval(countdownTimerRef.current);
+        countdownTimerRef.current = null;
+      }
+      // Trigger immediate UI refresh — don't wait for the 90s poll
+      loadActiveSession();
+    },
   };
 }
-
   useEffect(() => {
     if (!session || !isChainGenerated) return;
     if (countdownTimerRef.current) {

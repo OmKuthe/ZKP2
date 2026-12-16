@@ -9,6 +9,7 @@
  *
  * No company info, no stipend — those live in ProfileScreen.
  */
+import { parseUtc } from '@/utils/datetime';
 import React from 'react';
 import { View, Text, StyleSheet } from 'react-native';
 
@@ -21,7 +22,9 @@ interface TodaySummaryProps {
 function formatTime(iso: string | null): string {
   if (!iso) return '—';
   try {
-    return new Date(iso).toLocaleTimeString([], {
+    const d = parseUtc(iso);
+    if (!d) return '—';
+    return d.toLocaleTimeString([], {
       hour: '2-digit',
       minute: '2-digit',
     });

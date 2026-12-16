@@ -2,6 +2,7 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../api/client';
+import { parseUtc } from '../utils/datetime';
 
 const Badge = ({ label, ok }) => {
   const cls =
@@ -89,7 +90,7 @@ const StudentDetailDrawer = ({ student, internship, onClose }) => {
   // This week's stats
   const weekAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
   const weekSessions = sessions.filter(
-    (s) => s.started_at && new Date(s.started_at) >= weekAgo
+    (s) => s.started_at && parseUtc(s.started_at) >= weekAgo
   );
 
   return (

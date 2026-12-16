@@ -4,6 +4,11 @@ Student schemas
 
 Step 4: added ReverifyGeofenceRequest / ReverifyGeofenceResponse for the
   new POST /student/reverify-geofence endpoint (chain-break recovery flow).
+
+Step 6 (mobile pass): added `session_closed: bool = False` to
+  ContinuityCheckResponse. The route sets it True when a failed hash check
+  also closes the session (chain_break branch) — mobile uses this to stop
+  the verification loop and prompt the user.
 """
 from pydantic import BaseModel, EmailStr
 from typing import Optional, Dict, Any, List
@@ -64,13 +69,8 @@ class StudentEntryRequest(BaseModel):
     company_id: int
     qr_token: str
     zk_proof: Optional[Dict[str, Any]] = None
-    hash_chain_link: Optional[str] = None  # For exit verification
-    # Step 2: Face liveness result from client.
-    # None  = not attempted (permission denied, camera unavailable)
-    # True  = liveness passed
-    # False = 3 attempts failed; session is still created per "don't lock out" rule
+    hash_chain_link: Optional[str] = None
     face_verified: Optional[bool] = None
-    # ---- V2 additions (optional; ignored by mobile until Phase 1c) ----
     zkp_public_signals: Optional[List[str]] = None
     zkp_actual_distance: Optional[float] = None
     zkp_radius: Optional[float] = None
@@ -80,7 +80,7 @@ class StudentEntryResponse(BaseModel):
     session_id: str
     message: str
     entry_time: int
-    seed: Optional[str] = None  # For app to generate hashes
+    seed: Optional[str] = None
 
 
 # ---------- Phase 2B: Continuity Check ----------
@@ -96,6 +96,11 @@ class ContinuityCheckResponse(BaseModel):
     message: str
     next_check_seconds: int
     current_index: int
+    # NEW (Step 6): True when a failed continuity check also ended the session
+    # (chain_break). Mobile uses this to stop the loop + prompt the user to
+    # re-check-in. False on normal responses (both verified=True and
+    # verified=False-without-close).
+    session_closed: bool = False
 
 
 # ---------- Step 4: Re-verify Geofence (chain-break recovery) ----------

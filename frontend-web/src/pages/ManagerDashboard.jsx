@@ -2,6 +2,7 @@
 import React, { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import api from '../api/client';  // ✅ Make sure this import is correct
+import { parseUtc } from '../utils/datetime';
 
 const ManagerDashboard = () => {
   const navigate = useNavigate();
@@ -137,7 +138,7 @@ const ManagerDashboard = () => {
                 <div className="col-span-2">
                   <span className="text-slate-500">Duration:</span>
                   <span className="font-medium ml-1">
-                    {new Date(internship.start_date).toLocaleDateString()} - {new Date(internship.end_date).toLocaleDateString()}
+                    {parseUtc(internship.start_date)?.toLocaleDateString() ?? '—'} - {parseUtc(internship.end_date)?.toLocaleDateString() ?? '—'}
                   </span>
                 </div>
               </div>

@@ -4,6 +4,7 @@ import { useParams, Link } from 'react-router-dom';
 import api from '../api/client';
 import EventTimeline from '../components/EventTimeline';
 import { SeverityBadge, StatusBadge } from '../components/AnomalyBadge';
+import { parseUtc } from '../utils/datetime';
 
 const Badge = ({ label, ok }) => {
   const cls =
@@ -80,12 +81,12 @@ const SessionDetail = () => {
           </div>
           <div>
             <p className="text-xs text-slate-500 uppercase tracking-wide">Started</p>
-            <p className="font-medium mt-1">{new Date(s.started_at).toLocaleString()}</p>
+            <p className="font-medium mt-1">{parseUtc(s.started_at)?.toLocaleString() ?? '—'}</p>
           </div>
           <div>
             <p className="text-xs text-slate-500 uppercase tracking-wide">Ended</p>
             <p className="font-medium mt-1">
-              {s.ended_at ? new Date(s.ended_at).toLocaleString() : 'Active'}
+              {parseUtc(s.ended_at)?.toLocaleString() ??   'Active'}
             </p>
           </div>
         </div>
@@ -114,7 +115,7 @@ const SessionDetail = () => {
                   </div>
                   <p className="text-xs text-slate-500 whitespace-pre-wrap">{a.description}</p>
                   <p className="text-xs text-slate-400 mt-1">
-                    Detected: {a.detected_at ? new Date(a.detected_at).toLocaleString() : '—'}
+                    Detected: {a.detected_at ? parseUtc(a.detected_at)?.toLocaleString() : '—'}
                   </p>
                 </li>
               ))}
@@ -138,7 +139,7 @@ const SessionDetail = () => {
                                               'text-warning-500'
                   }`}>{c.status}</span>
                   <span className="text-xs text-slate-400">
-                    {new Date(c.issued_at).toLocaleString()}
+                    {parseUtc(c.issued_at)?.toLocaleString() ?? '—'}
                   </span>
                 </li>
               ))}
@@ -178,10 +179,10 @@ const SessionDetail = () => {
                       </span>
                     </td>
                     <td className="py-1 px-2 text-xs text-slate-500">
-                      {h.client_reported_at ? new Date(h.client_reported_at).toLocaleString() : '—'}
+                      {h.client_reported_at ? parseUtc(h.client_reported_at)?.toLocaleString() : '—'}
                     </td>
                     <td className="py-1 px-2 text-xs text-slate-500">
-                      {h.server_received_at ? new Date(h.server_received_at).toLocaleString() : '—'}
+                      {h.server_received_at ? parseUtc(h.server_received_at)?.toLocaleString() : '—'}
                     </td>
                     <td className="py-1 px-2 text-xs text-slate-400">
                       {h.backfilled ? 'yes' : 'no'}

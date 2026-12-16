@@ -1,26 +1,13 @@
 // app/utils/constants.ts
-
-// App constants
+/**
+ * App constants.
+ *
+ * Step 6 (mobile pass): removed API_ENDPOINTS + STORAGE_KEYS — both
+ * unused. API paths live in api/client.ts as template strings;
+ * studentId lives in StudentContext (in-memory, not AsyncStorage).
+ */
 export const APP_NAME = 'ZKAttend';
 export const APP_VERSION = '1.0.0';
-
-// API endpoints
-export const API_ENDPOINTS = {
-  LOGIN: '/auth/login',
-  STUDENT_DASHBOARD: '/student/dashboard',
-  VERIFY_LOCATION: '/student/verify-location',
-  STUDENT_ENTRY: '/student/entry',
-  STUDENT_EXIT: '/student/exit',
-  ACTIVE_SESSION: '/session/active',
-  WIFI_ENROLL: '/wifi/enroll',
-  WIFI_VERIFY: '/wifi/verify',
-} as const;
-
-// Storage keys
-export const STORAGE_KEYS = {
-  STUDENT_ID: '@zkattend_student_id',
-  TOKEN: '@zkattend_token',
-} as const;
 
 // ============================================================
 // Wi-Fi Fingerprinting config

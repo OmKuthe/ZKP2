@@ -1,6 +1,6 @@
 // frontend-web/src/components/EventTimeline.jsx
 import React from 'react';
-
+import { parseUtc } from '../utils/datetime';
 const layerColor = {
   zkp:   'bg-primary-500',
   face:  'bg-success-500',
@@ -30,7 +30,7 @@ const EventTimeline = ({ events = [] }) => {
             <span className="font-medium text-slate-800">{eventLabel[e.event_type] || e.event_type}</span>
             <span className="text-xs uppercase tracking-wide text-slate-500">{e.layer}</span>
             <span className="text-xs text-slate-400 ml-auto">
-              {new Date(e.occurred_at).toLocaleString()}
+              {parseUtc(e.occurred_at)?.toLocaleString() ?? '—'}
             </span>
           </div>
           <p className="text-xs text-slate-500 mt-1">

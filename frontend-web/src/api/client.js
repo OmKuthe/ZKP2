@@ -1,7 +1,12 @@
 // frontend-web/src/api/client.js
 import axios from 'axios';
 
-const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8001/api';
+// Backend runs at http://localhost:8000 by default.
+// Set VITE_API_URL in .env.local to override (recommended).
+const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000/api';
+
+// Flip via .env: VITE_DEBUG_API=true to log every request.
+const DEBUG_API = import.meta.env.VITE_DEBUG_API === 'true';
 
 const api = axios.create({
   baseURL: API_BASE,
@@ -10,36 +15,41 @@ const api = axios.create({
   },
 });
 
-// ✅ INTERCEPTOR: Add token to every request
+// ─── Request interceptor — attaches JWT ──────────────────────────
 api.interceptors.request.use(
   (config) => {
     const token = localStorage.getItem('token');
-    console.log('🔍 Sending request to:', config.url);
-    console.log('🔍 Token from localStorage:', token ? token.substring(0, 20) + '...' : 'No token');
-    
     if (token) {
       config.headers.Authorization = `Bearer ${token}`;
-      console.log('✅ Token added to headers');
-    } else {
-      console.log('❌ No token found');
+    }
+    if (DEBUG_API) {
+      console.log(
+        `→ ${config.method?.toUpperCase() || 'GET'} ${config.url}`,
+        token ? '(token attached)' : '(no token)'
+      );
     }
     return config;
   },
-  (error) => {
-    return Promise.reject(error);
-  }
+  (error) => Promise.reject(error)
 );
 
-// Response interceptor
+// ─── Response interceptor — 401 → login ──────────────────────────
 api.interceptors.response.use(
   (response) => {
-    console.log('✅ Response from:', response.config.url, 'Status:', response.status);
+    if (DEBUG_API) {
+      console.log(
+        `← ${response.config.url} ${response.status}`
+      );
+    }
     return response;
   },
   (error) => {
-    console.log('❌ Error response from:', error.config?.url, 'Status:', error.response?.status);
+    if (DEBUG_API) {
+      console.log(
+        `✗ ${error.config?.url} ${error.response?.status}`
+      );
+    }
     if (error.response?.status === 401) {
-      console.log('🔴 401 Unauthorized - redirecting to login');
       localStorage.removeItem('token');
       localStorage.removeItem('role');
       window.location.href = '/manager/login';
@@ -48,7 +58,7 @@ api.interceptors.response.use(
   }
 );
 
-// Auth API
+// ─── Auth API helpers ────────────────────────────────────────────
 export const authAPI = {
   login: (username, password) => api.post('/auth/login', { username, password }),
   logout: () => {

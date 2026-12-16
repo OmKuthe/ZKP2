@@ -2,6 +2,7 @@
 import React, { useEffect, useState } from 'react';
 import api from '../api/client';
 import useCsvDownload from '../hooks/useCSVDownload';
+import { parseUtc } from '../utils/datetime';
 
 const ReportsModal = ({ internship, students = [], onClose }) => {
   const { download, loading, error } = useCsvDownload();
@@ -13,8 +14,8 @@ const ReportsModal = ({ internship, students = [], onClose }) => {
   useEffect(() => {
     if (internship) {
       try {
-        setFromDate(new Date(internship.start_date).toISOString().slice(0, 10));
-        setToDate(new Date(internship.end_date).toISOString().slice(0, 10));
+        setFromDate(parseUtc(internship.start_date)?.toISOString().slice(0, 10));
+        setToDate(parseUtc(internship.end_date)?.toISOString().slice(0, 10));
       } catch {
         // ignore parse errors
       }
@@ -35,6 +36,7 @@ const ReportsModal = ({ internship, students = [], onClose }) => {
     return qs ? `?${qs}` : '';
   };
 
+  // ─── Old: session-level CSVs ──────────────────────────────
   const handleDownloadInternship = async () => {
     const url = `/v2/reports/internship/${internship.id}/attendance.csv${buildQuery()}`;
     await download(
@@ -52,9 +54,32 @@ const ReportsModal = ({ internship, students = [], onClose }) => {
     );
   };
 
+  // ─── New: IEEE attendance (Form No-YI-03) ────────────────
+  const handleOpenIeeeSheet = () => {
+    if (!selectedStudentId) return;
+    // Build URL manually — this is meant to open in a new tab (printable HTML),
+    // not download via axios, so window.open works best.
+    const base = api.defaults.baseURL || '';
+    const params = new URLSearchParams();
+    params.append('internship_id', String(internship.id));
+    if (fromDate) params.append('from', fromDate);
+    if (toDate) params.append('to', toDate);
+    params.append('format', 'html');
+    const url = `${base}/v2/reports/ieee/student/${selectedStudentId}?${params.toString()}`;
+    window.open(url, '_blank', 'noopener,noreferrer');
+  };
+
+  const handleDownloadIeeeBulkCsv = async () => {
+    const url = `/v2/reports/ieee/internship/${internship.id}${buildQuery()}`;
+    await download(
+      url,
+      `ieee_attendance_internship_${internship.id}_${fromDate || 'start'}_${toDate || 'end'}.csv`
+    );
+  };
+
   return (
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-      <div className="bg-white rounded-2xl w-full max-w-lg">
+      <div className="bg-white rounded-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto">
         <div className="border-b border-slate-200 p-4 flex justify-between items-center">
           <div>
             <h3 className="text-lg font-semibold text-slate-800">Download Reports</h3>
@@ -87,7 +112,7 @@ const ReportsModal = ({ internship, students = [], onClose }) => {
               />
             </div>
             <p className="text-xs text-slate-500 mt-1">
-              Leave blank to include all sessions.
+              Leave blank to use the internship's full start/end dates.
             </p>
           </div>
 
@@ -95,7 +120,54 @@ const ReportsModal = ({ internship, students = [], onClose }) => {
             <div className="bg-danger-500 text-white text-sm p-2 rounded">{error}</div>
           )}
 
-          {/* Internship-wide */}
+          {/* ─── IEEE Attendance (Form No-YI-03) ─── */}
+          <div className="border-2 border-primary-200 rounded-lg p-3 bg-primary-50/30">
+            <h4 className="font-medium text-slate-800 text-sm mb-1">
+              📋 IEEE Attendance Sheet <span className="text-slate-500 font-normal">(Form No-YI-03)</span>
+            </h4>
+            <p className="text-xs text-slate-500 mb-3">
+              Per-student printable sheet with day-by-day P / A / H marks across the date range.
+            </p>
+
+            {/* Student picker (reused below too) */}
+            <div className="flex gap-2 items-center mb-2">
+              <select
+                value={selectedStudentId}
+                onChange={(e) => setSelectedStudentId(e.target.value)}
+                className="flex-1 px-3 py-2 border border-slate-300 rounded-lg text-sm"
+                disabled={students.length === 0}
+              >
+                {students.length === 0 ? (
+                  <option value="">No students in this internship</option>
+                ) : (
+                  students.map((s) => (
+                    <option key={s.student_id} value={s.student_id}>
+                      {s.name} ({s.student_id})
+                    </option>
+                  ))
+                )}
+              </select>
+              <button
+                onClick={handleOpenIeeeSheet}
+                disabled={!selectedStudentId}
+                className="btn-primary text-sm"
+                title="Opens the printable HTML sheet in a new tab"
+              >
+                📄 Open sheet
+              </button>
+            </div>
+
+            <button
+              onClick={handleDownloadIeeeBulkCsv}
+              disabled={loading}
+              className="btn-secondary text-sm w-full"
+              title="One row per (student, date) — all students in this internship"
+            >
+              {loading ? 'Downloading…' : '📥 Download bulk IEEE CSV (all students)'}
+            </button>
+          </div>
+
+          {/* ─── Old: Internship-wide (session-level) ─── */}
           <div className="border border-slate-200 rounded-lg p-3">
             <h4 className="font-medium text-slate-800 text-sm mb-1">Internship-wide attendance</h4>
             <p className="text-xs text-slate-500 mb-3">
@@ -104,17 +176,18 @@ const ReportsModal = ({ internship, students = [], onClose }) => {
             <button
               onClick={handleDownloadInternship}
               disabled={loading}
-              className="btn-primary text-sm"
+              className="btn-secondary text-sm"
             >
               {loading ? 'Downloading…' : '📥 Download internship CSV'}
             </button>
           </div>
 
-          {/* Per-student */}
+          {/* ─── Old: Per-student sessions ─── */}
           <div className="border border-slate-200 rounded-lg p-3">
-            <h4 className="font-medium text-slate-800 text-sm mb-1">Per-student sessions</h4>
+            <h4 className="font-medium text-slate-800 text-sm mb-1">Per-student sessions (detailed)</h4>
             <p className="text-xs text-slate-500 mb-3">
-              Sessions for a single student in this date range.
+              Every session for one student — one row per session with timestamps, duration,
+              layer-verification flags, anomaly count.
             </p>
             <div className="flex gap-2 items-center">
               <select

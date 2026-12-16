@@ -1,4 +1,5 @@
 // zkattend-mobile/app/components/TrackingTimeline.tsx
+import { parseUtc } from '@/utils/datetime';
 import React from 'react';
 import { View, Text, StyleSheet, ScrollView } from 'react-native';
 
@@ -64,7 +65,7 @@ const TrackingTimeline: React.FC<TrackingTimelineProps> = ({
           <View style={styles.content}>
             <Text style={styles.title}>✅ Entry</Text>
             <Text style={styles.time}>
-              {entryTime ? new Date(entryTime).toLocaleTimeString() : '—'}
+              {entryTime ? parseUtc(entryTime)?.toLocaleTimeString() : '—'}
             </Text>
             <Text style={styles.message}>Session started</Text>
           </View>
@@ -92,7 +93,7 @@ const TrackingTimeline: React.FC<TrackingTimelineProps> = ({
                 </Text>
               </Text>
               <Text style={styles.time}>
-                {new Date(check.check_time).toLocaleTimeString()}
+                {parseUtc(check.check_time)?.toLocaleTimeString()}
               </Text>
               <Text style={styles.message}>
                 {check.message || 'Hash chain verification'}
@@ -120,7 +121,7 @@ const TrackingTimeline: React.FC<TrackingTimelineProps> = ({
               {exitTime ? '⬛ Exit' : 'Exit (Pending)'}
             </Text>
             <Text style={[styles.time, exitTime ? styles.time : styles.pendingText]}>
-              {exitTime ? new Date(exitTime).toLocaleTimeString() : 'Waiting for checkout...'}
+              {exitTime ? parseUtc(exitTime)?.toLocaleTimeString() : 'Waiting for checkout...'}
             </Text>
           </View>
         </View>

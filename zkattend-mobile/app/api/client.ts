@@ -1,10 +1,20 @@
 // zkattend-mobile/app/api/client.ts
+/**
+ * Axios client + studentAPI helpers.
+ *
+ * Step 6 (mobile pass):
+ *   - API_URL now comes from EXPO_PUBLIC_API_URL env var (fallback to the
+ *     Render deploy URL). Set locally: EXPO_PUBLIC_API_URL=http://<pc-ip>:8000/api
+ *   - Removed getHistory (was hitting the legacy /qr/history/{id} route;
+ *     unused — HistoryScreen uses studentAPI.sessions)
+ *   - Added isSessionClosedResponse helper (checks the new session_closed
+ *     flag from /student/verify-continuity)
+ */
 import axios from 'axios';
 
-// Path A: local testing. Revert to 'https://zkp2.onrender.com/api' for prod.
-// 10.0.2.2 = Android emulator's alias for host machine's 127.0.0.1
-// Physical device: use your PC's LAN IP, e.g. http://192.168.1.42:8001/api
-export const API_URL = 'https://zkp2.onrender.com/api';
+// Read from Expo env var. .env.local or shell: EXPO_PUBLIC_API_URL=...
+export const API_URL =
+  process.env.EXPO_PUBLIC_API_URL || 'https://zkp2.onrender.com/api';
 
 const api = axios.create({
   baseURL: API_URL,
@@ -29,6 +39,14 @@ api.interceptors.response.use(
     return Promise.reject(error);
   }
 );
+
+/**
+ * True if a /student/verify-continuity response means "chain broken, session
+ * was closed". Backend sets `session_closed: true` on that specific response.
+ */
+export function isSessionClosedResponse(data: any): boolean {
+  return data?.session_closed === true;
+}
 
 // ==================== Student API ====================
 
@@ -103,8 +121,6 @@ export const studentAPI = {
   getContinuityChecks: (sessionId: string) =>
     api.get(`/student/session/checks/${sessionId}`),
 
-  getHistory: (studentId: string) => api.get(`/history/${studentId}`),
-
   // ============================================================
   // Wi-Fi Fingerprinting API
   // ============================================================
@@ -146,21 +162,12 @@ export const studentAPI = {
     api.get(`/wifi/verifications/${sessionId}`),
 
   // ============================================================
-  // V2: Presence challenges (Phase 4b)
+  // V2: Presence challenges
   // ============================================================
 
-  /**
-   * Poll for a pending re-verify challenge. Called once per heartbeat cycle.
-   * Returns { pending: false } if there's nothing to do.
-   */
   getPendingChallenge: (studentId: string) =>
     api.get(`/v2/challenges/pending?student_id=${studentId}`),
 
-  /**
-   * Report the outcome of a re-verify.
-   * @param passed  true = student verified, false = student failed
-   * @param note    optional human note (e.g. "blink detection failed")
-   */
   respondToChallenge: (
     challengeId: number,
     passed: boolean,
@@ -171,20 +178,10 @@ export const studentAPI = {
       note: note ?? null,
     }),
 
-    // Append to studentAPI object (inside the existing studentAPI = { ... }):
-
   // ============================================================
-  // V2: Read endpoints (Phase 5 — History / Calendar screens)
+  // V2: Read endpoints (History / Calendar)
   // ============================================================
 
-  /**
-   * Fetch a student's session history.
-   * @param params.limit  default 20
-   * @param params.page   default 1
-   * @param params.from   optional YYYY-MM-DD (inclusive)
-   * @param params.to     optional YYYY-MM-DD (inclusive)
-   * @param params.status optional 'active' | 'closed' | 'flagged' | 'abandoned'
-   */
   sessions: (
     studentId: string,
     params?: {
@@ -207,13 +204,8 @@ export const studentAPI = {
     );
   },
 
-  /**
-   * Fetch a student's per-day calendar for a month.
-   * @param month  'YYYY-MM'
-   */
   calendar: (studentId: string, month: string) =>
     api.get(`/v2/students/${studentId}/calendar?month=${month}`),
-
 };
 
 export default api;

@@ -4,6 +4,7 @@ import { useParams, useNavigate, Link } from 'react-router-dom';
 import api from '../api/client';
 import StudentDetailDrawer from '../components/StudentDetailDrawer';
 import ReportsModal from '../components/ReportsModal';
+import { parseUtc } from '../utils/datetime';
 
 const ManagerInternshipDetail = () => {
   const { id } = useParams();
@@ -158,8 +159,8 @@ const ManagerInternshipDetail = () => {
           <div>
             <p className="text-sm text-slate-500">Duration</p>
             <p className="font-medium">
-              {new Date(internship.start_date).toLocaleDateString()} -{' '}
-              {new Date(internship.end_date).toLocaleDateString()}
+              {parseUtc(internship.start_date)?.toLocaleDateString() ?? '—'} -{' '}
+              {parseUtc(internship.end_date)?.toLocaleDateString() ?? '—'}
             </p>
           </div>
           <div>
@@ -221,8 +222,10 @@ const ManagerInternshipDetail = () => {
                     <td className="py-2 px-3 font-medium text-slate-700">{student.name}</td>
                     <td className="py-2 px-3 text-slate-600">{student.email}</td>
                     <td className="py-2 px-3 text-slate-500 text-xs">
-                      {new Date(student.assigned_at).toLocaleDateString()}
-                    </td>
+  {student.assigned_at
+    ?  parseUtc(student.assigned_at)?.toLocaleDateString()
+    : '—'}
+</td>
                     <td className="py-2 px-3">
                       <button
                         onClick={(e) => {

@@ -13,6 +13,7 @@ import {
 import { studentAPI } from '../api/client';
 import { useRequiredStudentId } from '../context/StudentContext';
 import TrackingTimeline from '../components/TrackingTimeline';
+import { parseUtc } from '@/utils/datetime';
 
 interface ContinuityCheck {
   id: number;
@@ -60,27 +61,27 @@ interface SessionsResponse {
 // ---------- helpers ----------
 
 const fmtDate = (iso: string): string => {
-  const d = new Date(iso);
-  const today = new Date();
+  const d = parseUtc(iso);
+  const today = parseUtc(new Date().toISOString());
   const isToday =
-    d.getDate() === today.getDate() &&
-    d.getMonth() === today.getMonth() &&
-    d.getFullYear() === today.getFullYear();
+    d?.getDate() === today?.getDate() &&
+    d?.getMonth() === today?.getMonth() &&
+    d?.getFullYear() === today?.getFullYear();
 
   if (isToday) return 'Today';
-  return d.toLocaleDateString(undefined, {
+  return d?.toLocaleDateString(undefined, {
     weekday: 'short',
     day: 'numeric',
     month: 'short',
-  });
+  }) || '—';
 };
 
 const fmtTime = (iso: string | null): string => {
   if (!iso) return '—';
-  return new Date(iso).toLocaleTimeString(undefined, {
+  return parseUtc(iso)?.toLocaleTimeString(undefined, {
     hour: '2-digit',
     minute: '2-digit',
-  });
+  }) || '—';
 };
 
 const fmtDuration = (minutes: number): string => {
@@ -199,13 +200,21 @@ const HistoryScreen = () => {
       setActiveSession(active);
 
       if (active.active && active.session) {
-        const checksResp = await studentAPI.getContinuityChecks(
-          active.session.session_id
-        );
-        setActiveChecks(checksResp.data.checks || []);
-      } else {
-        setActiveChecks([]);
-      }
+  const checksResp = await studentAPI.getContinuityChecks(
+    active.session.session_id
+  );
+  // Step 6: map backend fields → TrackingTimeline shape
+  const mapped = (checksResp.data.checks || []).map((c: any) => ({
+    id: c.id,
+    check_number: c.sequence_num,
+    check_time: c.client_reported_at,
+    status: c.status,
+    message: c.message,
+  }));
+  setActiveChecks(mapped);
+} else {
+  setActiveChecks([]);
+}
     } catch (err) {
       console.error('❌ Failed to load active session:', err);
     } finally {
