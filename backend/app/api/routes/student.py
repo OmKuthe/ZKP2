@@ -26,6 +26,7 @@ from sqlalchemy.exc import IntegrityError
 import time
 import uuid
 import logging
+import hashlib
 
 from ...models import (
     Student, Internship, InternshipAssignment, Session, Company,
