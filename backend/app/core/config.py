@@ -5,16 +5,25 @@ Configuration loader.
 Loads environment variables from `.env.<ENVIRONMENT>` where ENVIRONMENT is
 one of: `local`, `prod`. Must be set explicitly — no silent fallback.
 
-Step 5 changes:
-  - Added CORS_ORIGINS (comma-separated env var, parsed to list).
-    Default local: ["*"] for convenience. Default prod: REQUIRED, no wildcard.
+Step 1A: initial config split + fail-fast guards.
+Step 6: added CORS_ORIGINS + prod fail-fast on wildcard.
+Step 7 (this pass): SQLite in prod now ALLOWED (was hard-blocked). Render's
+  free-tier Postgres expires after 30 days; the college deployment path uses
+  SQLite on an ephemeral disk. A warning is logged; the app boots.
 """
+import logging
 import os
 from pathlib import Path
 
 from dotenv import load_dotenv
 
+logger = logging.getLogger(__name__)
+
+# ---------------------------------------------------------------
+# 1. Resolve environment (must be explicit)
+# ---------------------------------------------------------------
 _ENVIRONMENT = os.getenv("ENVIRONMENT", "").strip().lower()
+
 if _ENVIRONMENT not in ("local", "prod"):
     raise RuntimeError(
         "ENVIRONMENT must be 'local' or 'prod' "
@@ -24,6 +33,9 @@ if _ENVIRONMENT not in ("local", "prod"):
         "  On Render: set ENVIRONMENT=prod in Environment Variables."
     )
 
+# ---------------------------------------------------------------
+# 2. Load the matching .env.<ENVIRONMENT> file
+# ---------------------------------------------------------------
 _BACKEND_DIR = Path(__file__).resolve().parents[2]
 _ENV_FILE = _BACKEND_DIR / f".env.{_ENVIRONMENT}"
 
@@ -35,6 +47,9 @@ def _parse_csv(value: str) -> list[str]:
     return [v.strip() for v in (value or "").split(",") if v.strip()]
 
 
+# ---------------------------------------------------------------
+# 3. Settings object (singleton)
+# ---------------------------------------------------------------
 class Settings:
     """Application settings."""
 
@@ -53,7 +68,6 @@ class Settings:
     APP_VERSION: str = "0.1.0"
     DEBUG: bool = os.getenv("DEBUG", "True").lower() == "true"
 
-    # CORS — comma-separated origins. "*" allowed only in local.
     CORS_ORIGINS: list[str] = _parse_csv(os.getenv("CORS_ORIGINS", "*"))
 
     DEFAULT_COMPANY_TZ: str = os.getenv("DEFAULT_COMPANY_TZ", "Asia/Kolkata")
@@ -70,6 +84,9 @@ class Settings:
 settings = Settings()
 
 
+# ---------------------------------------------------------------
+# 4. Prod fail-fast guards
+# ---------------------------------------------------------------
 _DEV_SECRET_VALUES = {
     "JWT_SECRET": {"", "dev-secret-change-me", "dev-secret"},
     "QR_MASTER_SECRET": {"", "dev-qr-secret"},
@@ -84,12 +101,18 @@ if settings.ENVIRONMENT == "prod":
             )
     if settings.DEBUG:
         raise RuntimeError("DEBUG must be False in prod (set DEBUG=False).")
-    if "sqlite" in settings.DATABASE_URL.lower():
-        raise RuntimeError(
-            "Refusing to run prod on SQLite. Set DATABASE_URL to Postgres."
-        )
     if not settings.CORS_ORIGINS or "*" in settings.CORS_ORIGINS:
         raise RuntimeError(
             "CORS_ORIGINS must be an explicit list in prod (no wildcard '*'). "
             "Example: CORS_ORIGINS=https://admin.zkattend.app,https://app.zkattend.app"
+        )
+    if "sqlite" in settings.DATABASE_URL.lower():
+        # Step 7: SQLite in prod is allowed. On Render, v2.db is ephemeral —
+        # data resets on each deploy. Acceptable for a one-time college
+        # hand-off; swap in Postgres later if you need persistence.
+        logger.warning(
+            "⚠️  Running prod on SQLITE (%s). "
+            "On Render, v2.db is ephemeral — data resets on every deploy. "
+            "For a persistent production DB, switch DATABASE_URL to Postgres.",
+            settings.DATABASE_URL,
         )
