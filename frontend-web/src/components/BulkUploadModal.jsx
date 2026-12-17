@@ -4,13 +4,31 @@ import api from '../api/client';
 
 const MAX_ROWS = 500;
 
+/**
+ * The template CSV — exact header row the backend expects.
+ * Kept in sync with backend/app/api/routes/v2_bulk.py.
+ */
+const TEMPLATE_HEADER = [
+  'student_id', 'name', 'email',
+  'company_name', 'geofence_center_lat', 'geofence_center_lng', 'geofence_radius',
+  'internship_name', 'internship_start_date', 'internship_end_date',
+  'daily_start_time', 'daily_end_time', 'is_paid', 'stipend_amount',
+];
+
+const TEMPLATE_SAMPLE_ROW = [
+  'S001', 'Alice Kumar', 'alice@example.com',
+  'Codec Technologies', '21.1458', '79.0882', '1.0',
+  'Mern Stack Web Development', '2025-06-15', '2025-07-15',
+  '09:00', '17:00', 'false', '',
+];
+
+const TEMPLATE_CSV = [TEMPLATE_HEADER.join(','), TEMPLATE_SAMPLE_ROW.join(',')].join('\n');
+
 const parseCsvPreview = (text) => {
   const lines = text.split(/\r?\n/).filter((l) => l.trim() !== '');
-  if (lines.length === 0) return { headers: [], rows: [] };
+  if (lines.length === 0) return { headers: [], rows: [], totalLines: 0 };
   const headers = lines[0].split(',').map((h) => h.trim().toLowerCase());
   const rows = lines.slice(1, 11).map((line, i) => {
-    // Naive CSV split — no quoted-comma handling for the preview
-    // (backend does proper parsing)
     const cells = line.split(',');
     const obj = { _row: i + 2 };
     headers.forEach((h, idx) => { obj[h] = (cells[idx] || '').trim(); });
@@ -70,6 +88,16 @@ const BulkUploadModal = ({ onClose, onSuccess }) => {
     }
   };
 
+  const downloadTemplate = () => {
+    const blob = new Blob([TEMPLATE_CSV], { type: 'text/csv' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'zkattend-bulk-template.csv';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   const downloadErrorCsv = () => {
     if (!result) return;
     const rows = result.results.filter((r) => r.status !== 'created');
@@ -101,7 +129,7 @@ const BulkUploadModal = ({ onClose, onSuccess }) => {
           <div>
             <h3 className="text-lg font-semibold text-slate-800">Bulk Upload Students</h3>
             <p className="text-xs text-slate-500">
-              Upload a CSV with columns: <code className="font-mono">student_id, name, email</code>
+              Auto-creates companies + internships if they don't exist.
             </p>
           </div>
           <button onClick={onClose} className="text-slate-400 hover:text-slate-600 text-2xl leading-none">
@@ -110,20 +138,27 @@ const BulkUploadModal = ({ onClose, onSuccess }) => {
         </div>
 
         <div className="p-4 space-y-4">
-          {/* Instructions */}
+          {/* Instructions + template download */}
           <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 text-sm text-slate-600">
-            <p className="font-medium mb-1">CSV format:</p>
+            <div className="flex justify-between items-start mb-2">
+              <p className="font-medium">CSV format</p>
+              <button
+                onClick={downloadTemplate}
+                className="text-primary-500 hover:underline text-xs font-medium"
+              >
+                📄 Download CSV template
+              </button>
+            </div>
             <pre className="font-mono text-xs bg-white border border-slate-200 rounded p-2 overflow-x-auto">
-{`student_id,name,email,company_id
-S001,Alice Kumar,alice@example.com,1
-S002,Bob Singh,bob@example.com,
-S003,Carol Mehta,carol@example.com,`}
+{TEMPLATE_HEADER.join(',')}
             </pre>
-            <p className="text-xs mt-1">
-              • <strong>Required:</strong> student_id, name, email<br />
-              • <strong>Optional:</strong> company_id (leave blank if unsure)<br />
-              • <strong>Ignored:</strong> password column (all students get "password123")<br />
-              • Max {MAX_ROWS} rows per upload
+            <p className="text-xs mt-2">
+              <strong>Required:</strong> student_id, name, email<br />
+              <strong>Optional (all-or-nothing for internship):</strong> company_name, geofence_*, internship_name, dates<br />
+              <strong>Optional defaults:</strong> daily_start_time=09:00, daily_end_time=17:00, is_paid=false<br />
+              <strong>Ignored:</strong> password (all students get "password123")<br />
+              <strong>Deduplication:</strong> companies by name, internships by (company + name), students by id or email<br />
+              <strong>Max {MAX_ROWS} rows</strong> · dates as YYYY-MM-DD · times as HH:MM
             </p>
           </div>
 
@@ -185,7 +220,7 @@ S003,Carol Mehta,carol@example.com,`}
           {/* Result */}
           {result && (
             <div className="border border-slate-200 rounded-lg overflow-hidden">
-              <div className="bg-slate-50 px-3 py-2 text-sm border-b border-slate-200 flex justify-between items-center">
+              <div className="bg-slate-50 px-3 py-2 text-sm border-b border-slate-200 flex justify-between items-center flex-wrap gap-2">
                 <div>
                   <strong className="text-success-500">{result.created} created</strong>
                   <span className="mx-2 text-slate-300">·</span>
@@ -194,6 +229,14 @@ S003,Carol Mehta,carol@example.com,`}
                   <strong className="text-danger-500">{result.errors} error{result.errors === 1 ? '' : 's'}</strong>
                   <span className="mx-2 text-slate-300">·</span>
                   <span className="text-slate-500">{result.total} total</span>
+                  {(result.companies_created > 0 || result.internships_created > 0) && (
+                    <>
+                      <span className="mx-2 text-slate-300">·</span>
+                      <span className="text-primary-600 text-xs">
+                        +{result.companies_created} company · +{result.internships_created} internship
+                      </span>
+                    </>
+                  )}
                 </div>
                 {result.created + result.skipped + result.errors > result.created && (
                   <button
@@ -231,7 +274,9 @@ S003,Carol Mehta,carol@example.com,`}
                           </span>
                         </td>
                         <td className="py-1 px-2 text-slate-500">
-                          {r.reason || `id=${r.id}`}
+                          {r.reason || `id=${r.student_pk}`}
+                          {r.internship_id ? ` · internship#${r.internship_id}` : ''}
+                          {r.assignment_id ? ` · assign#${r.assignment_id}` : ''}
                         </td>
                       </tr>
                     ))}

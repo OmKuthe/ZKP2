@@ -1,39 +1,40 @@
 // zkattend-mobile/app/utils/hashChain.ts
 import * as Crypto from 'expo-crypto';
 
-/**
- * Generate hash for a specific counter value
- * hash = SHA256(seed + ":" + counter)
- */
-export async function getCounterHash(seed: string, counter: number): Promise<string> {
-  const combined = `${seed}:${counter}`;
-  return await Crypto.digestStringAsync(
+async function sha256Hex(str: string): Promise<string> {
+  return (await Crypto.digestStringAsync(
     Crypto.CryptoDigestAlgorithm.SHA256,
-    combined
-  );
+    str
+  )).toLowerCase(); // defensive — normalize case
 }
 
-/**
- * Generate the first hash (counter = 1)
- */
+export async function getCounterHash(seed: string, counter: number): Promise<string> {
+  const combined = `${seed}:${counter}`;
+  const hash = await sha256Hex(combined);
+  const seedHash8 = await sha256Hex(seed);
+  console.log(
+    `🔐 [getCounterHash] seed_sha256=${seedHash8.slice(0, 8)} ` +
+    `seed_prefix=${seed.slice(0, 8)} counter=${counter} ` +
+    `hash=${hash.slice(0, 16)}`
+  );
+  return hash;
+}
+
 export async function getFirstHash(seed: string): Promise<string> {
   return getCounterHash(seed, 1);
 }
 
-/**
- * Generate the exit hash (counter = "exit")
- */
 export async function getExitHash(seed: string): Promise<string> {
   const combined = `${seed}:exit`;
-  return await Crypto.digestStringAsync(
-    Crypto.CryptoDigestAlgorithm.SHA256,
-    combined
+  const hash = await sha256Hex(combined);
+  const seedHash8 = await sha256Hex(seed);
+  console.log(
+    `🔐 [getExitHash] seed_sha256=${seedHash8.slice(0, 8)} ` +
+    `seed_prefix=${seed.slice(0, 8)} hash=${hash.slice(0, 16)}`
   );
+  return hash;
 }
 
-/**
- * Get the next hash for a given counter
- */
 export function getNextHash(seed: string, counter: number): Promise<string> {
   return getCounterHash(seed, counter + 1);
 }

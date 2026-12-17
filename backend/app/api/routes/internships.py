@@ -32,6 +32,7 @@ async def create_internship(
         company_id=request.company_id,
         name=request.name,
         description=request.description,
+        type=request.type or "onsite",  
         start_date=request.start_date,
         end_date=request.end_date,
         daily_start_time=request.daily_start_time,

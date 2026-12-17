@@ -723,11 +723,23 @@ function buildLoopListeners() {
                     },
                   ]);
                 }
+              } else {
+                const uniqueCount = new Set(
+                  envData.aps.map((ap) => ap.bssid)
+                ).size;
+                setVerificationLogs((prev) => [
+                  ...prev,
+                  {
+                    time: new Date().toLocaleTimeString(),
+                    counter: 0,
+                    status: 'info',
+                    message: `Only ${uniqueCount}/6 APs detected — Wi-Fi skipped`,
+                  },
+                ]);
               }
             }
           } catch (error) {
-            console.warn('⚠️ Wi-Fi enrollment failed:', error);
-            finalWifiEnabled = false;
+            console.warn('⚠️ Wi-Fi template enrollment failed:', error);
           }
 
           setWifiCheckEnabled(finalWifiEnabled);
@@ -1020,7 +1032,6 @@ function buildLoopListeners() {
             faceState={faceLayerState}
             wifiState={wifiLayerState}
             chainState={chainLayerState}
-            onLayerPress={(layer) => setDetailLayer(layer)}
           />
         )}
 

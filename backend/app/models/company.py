@@ -2,16 +2,14 @@
 """
 Company model — the organization whose geofence bounds a student.
 
-Changes vs V1:
-  - `timezone` (was V2 ALTER, now native)
-  - `qr_master_secret` is now a cryptographically secure random string
-    (generated in the CRUD route, not derived from name)
-  - Soft delete via `deleted_at`
-  - CHECK constraints for enums
+Step 1B: renamed geofence_radius_km → geofence_radius.
 
-Step 1B (rename): `geofence_radius_km` → `geofence_radius`.
-  Reverts to the original field name so `schemas/company.py` and
-  `routes/admin.py` (which all say `geofence_radius`) work unchanged.
+Step 7 (online internships):
+  - geofence_center_lat / geofence_center_lng / geofence_radius are now
+    NULLABLE. An "online" internship (see Internship.type) doesn't need
+    a geofence — the student can be anywhere. The company still has
+    the FK (via internship.company_id), just no geofence data.
+  - CHECK constraints allow NULL but validate when present.
 """
 from sqlalchemy import (
     Column, Integer, String, Float, Boolean, CheckConstraint,
@@ -26,16 +24,16 @@ class Company(Base, TimestampMixin, SoftDeleteMixin):
 
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String(255), nullable=False, index=True)
-    geofence_center_lat = Column(Float, nullable=False)
-    geofence_center_lng = Column(Float, nullable=False)
-    geofence_radius = Column(Float, nullable=False)   # km
+
+    # Nullable — null when the company only has online internships
+    geofence_center_lat = Column(Float, nullable=True)
+    geofence_center_lng = Column(Float, nullable=True)
+    geofence_radius = Column(Float, nullable=True)
 
     # Cryptographically secure random secret — generated in the CRUD route
     qr_master_secret = Column(String(128), nullable=False)
 
-    # Timezone (moved from V2_COLUMN_EXTENSIONS)
     timezone = Column(String(64), nullable=False, default="Asia/Kolkata")
-
     is_active = Column(Boolean, nullable=False, default=True, index=True)
 
     # ---- Relationships ----
@@ -47,8 +45,15 @@ class Company(Base, TimestampMixin, SoftDeleteMixin):
     internships = relationship("Internship", back_populates="company")
 
     __table_args__ = (
-        CheckConstraint("geofence_radius > 0", name="ck_company_radius_positive"),
-        CheckConstraint("geofence_radius < 100", name="ck_company_radius_max"),
+        # Radius check applies only when a radius is present.
+        CheckConstraint(
+            "geofence_radius IS NULL OR geofence_radius > 0",
+            name="ck_company_radius_positive",
+        ),
+        CheckConstraint(
+            "geofence_radius IS NULL OR geofence_radius < 100",
+            name="ck_company_radius_max",
+        ),
     )
 
     def __repr__(self):

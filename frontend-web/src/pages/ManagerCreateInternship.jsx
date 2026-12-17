@@ -1,25 +1,24 @@
 // frontend-web/src/pages/ManagerCreateInternship.jsx
+// (full file — with type field added)
 import React, { useState, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import api from '../api/client';
 
 const ManagerCreateInternship = () => {
   const navigate = useNavigate();
-  const [companies, setCompanies] = useState([]);
   const [loading, setLoading] = useState(false);
   const [gettingLocation, setGettingLocation] = useState(false);
   const [message, setMessage] = useState('');
 
   const [formData, setFormData] = useState({
-    // Company
     company_name: '',
     geofence_center_lat: '',
     geofence_center_lng: '',
     geofence_radius: '2.0',
-    
-    // Internship
+
     name: '',
     description: '',
+    type: 'onsite',                    // NEW: 'onsite' | 'online'
     start_date: '',
     end_date: '',
     daily_start_time: '09:00',
@@ -28,29 +27,14 @@ const ManagerCreateInternship = () => {
     stipend_amount: '',
   });
 
-  // Fetch existing companies
-  useEffect(() => {
-    const fetchCompanies = async () => {
-      try {
-        const response = await api.get('/admin/companies');
-        setCompanies(response.data.companies || []);
-      } catch (error) {
-        console.error('Error fetching companies:', error);
-      }
-    };
-    fetchCompanies();
-  }, []);
-
   const getCurrentLocation = () => {
     setGettingLocation(true);
     setMessage('📍 Getting current location...');
-    
     if (!navigator.geolocation) {
-      setMessage('❌ Geolocation is not supported');
+      setMessage('❌ Geolocation not supported');
       setGettingLocation(false);
       return;
     }
-
     navigator.geolocation.getCurrentPosition(
       (position) => {
         setFormData({
@@ -78,11 +62,13 @@ const ManagerCreateInternship = () => {
       // 1. Create Company
       const companyData = {
         name: formData.company_name,
-        geofence_center_lat: parseFloat(formData.geofence_center_lat),
-        geofence_center_lng: parseFloat(formData.geofence_center_lng),
-        geofence_radius: parseFloat(formData.geofence_radius),
+        geofence_center_lat: formData.type === 'onsite'
+          ? parseFloat(formData.geofence_center_lat) : null,
+        geofence_center_lng: formData.type === 'onsite'
+          ? parseFloat(formData.geofence_center_lng) : null,
+        geofence_radius: formData.type === 'onsite'
+          ? parseFloat(formData.geofence_radius) : null,
       };
-      
       const companyRes = await api.post('/admin/companies', companyData);
       const companyId = companyRes.data.id;
       setMessage(`✅ Company "${formData.company_name}" created!`);
@@ -92,6 +78,7 @@ const ManagerCreateInternship = () => {
         company_id: companyId,
         name: formData.name,
         description: formData.description,
+        type: formData.type,               // NEW
         start_date: new Date(formData.start_date).toISOString(),
         end_date: new Date(formData.end_date).toISOString(),
         daily_start_time: formData.daily_start_time,
@@ -99,12 +86,8 @@ const ManagerCreateInternship = () => {
         is_paid: formData.is_paid,
         stipend_amount: formData.is_paid ? parseFloat(formData.stipend_amount) : null,
       };
-
       const internshipRes = await api.post('/admin/internships/', internshipData);
-      
       setMessage(`✅ Internship "${formData.name}" created successfully!`);
-      
-      // Navigate to internship details
       setTimeout(() => {
         navigate(`/manager/internships/${internshipRes.data.id}`);
       }, 1500);
@@ -115,6 +98,8 @@ const ManagerCreateInternship = () => {
       setLoading(false);
     }
   };
+
+  const isOnsite = formData.type === 'onsite';
 
   return (
     <div>
@@ -130,9 +115,8 @@ const ManagerCreateInternship = () => {
         {/* Company Section */}
         <div className="card">
           <h3 className="font-semibold text-slate-800 mb-4">🏢 Company Details</h3>
-          
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div>
+            <div className="md:col-span-2">
               <label className="block text-sm font-medium text-slate-700 mb-1">Company Name *</label>
               <input
                 type="text"
@@ -142,56 +126,74 @@ const ManagerCreateInternship = () => {
                 required
               />
             </div>
-            <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1">Geofence Radius (km) *</label>
-              <input
-                type="number"
-                step="0.1"
-                value={formData.geofence_radius}
-                onChange={(e) => setFormData({ ...formData, geofence_radius: e.target.value })}
-                className="w-full px-4 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-primary-500 outline-none"
-                required
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1">Latitude *</label>
-              <input
-                type="number"
-                step="0.0001"
-                value={formData.geofence_center_lat}
-                onChange={(e) => setFormData({ ...formData, geofence_center_lat: e.target.value })}
-                className="w-full px-4 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-primary-500 outline-none"
-                required
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1">Longitude *</label>
-              <input
-                type="number"
-                step="0.0001"
-                value={formData.geofence_center_lng}
-                onChange={(e) => setFormData({ ...formData, geofence_center_lng: e.target.value })}
-                className="w-full px-4 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-primary-500 outline-none"
-                required
-              />
-            </div>
+
+            {isOnsite && (
+              <>
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 mb-1">Geofence Radius (km) *</label>
+                  <input
+                    type="number" step="0.1"
+                    value={formData.geofence_radius}
+                    onChange={(e) => setFormData({ ...formData, geofence_radius: e.target.value })}
+                    className="w-full px-4 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-primary-500 outline-none"
+                    required={isOnsite}
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 mb-1">Latitude *</label>
+                  <input
+                    type="number" step="0.0001"
+                    value={formData.geofence_center_lat}
+                    onChange={(e) => setFormData({ ...formData, geofence_center_lat: e.target.value })}
+                    className="w-full px-4 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-primary-500 outline-none"
+                    required={isOnsite}
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 mb-1">Longitude *</label>
+                  <input
+                    type="number" step="0.0001"
+                    value={formData.geofence_center_lng}
+                    onChange={(e) => setFormData({ ...formData, geofence_center_lng: e.target.value })}
+                    className="w-full px-4 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-primary-500 outline-none"
+                    required={isOnsite}
+                  />
+                </div>
+                <div className="md:col-span-2">
+                  <button
+                    type="button"
+                    onClick={getCurrentLocation}
+                    disabled={gettingLocation}
+                    className="btn-secondary text-sm"
+                  >
+                    {gettingLocation ? '📍 Getting location...' : '📍 Use Current Location'}
+                  </button>
+                </div>
+              </>
+            )}
+            {!isOnsite && (
+              <div className="md:col-span-2 text-sm text-slate-500 bg-slate-50 border border-slate-200 rounded-lg p-3">
+                🌐 Online internship — no geofence needed. Students can check in from anywhere.
+              </div>
+            )}
           </div>
-          
-          <button
-            type="button"
-            onClick={getCurrentLocation}
-            disabled={gettingLocation}
-            className="mt-3 btn-secondary text-sm"
-          >
-            {gettingLocation ? '📍 Getting location...' : '📍 Use Current Location'}
-          </button>
         </div>
 
         {/* Internship Section */}
         <div className="card">
           <h3 className="font-semibold text-slate-800 mb-4">💼 Internship Details</h3>
-          
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="md:col-span-2">
+              <label className="block text-sm font-medium text-slate-700 mb-1">Internship Type *</label>
+              <select
+                value={formData.type}
+                onChange={(e) => setFormData({ ...formData, type: e.target.value })}
+                className="w-full px-4 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-primary-500 outline-none"
+              >
+                <option value="onsite">Onsite — geofence required</option>
+                <option value="online">Online — no geofence</option>
+              </select>
+            </div>
             <div className="md:col-span-2">
               <label className="block text-sm font-medium text-slate-700 mb-1">Internship Name *</label>
               <input
@@ -254,10 +256,9 @@ const ManagerCreateInternship = () => {
           </div>
         </div>
 
-        {/* Payment Section */}
+        {/* Payment */}
         <div className="card">
           <h3 className="font-semibold text-slate-800 mb-4">💰 Payment Details</h3>
-          
           <div className="flex items-center gap-3 mb-4">
             <input
               type="checkbox"
@@ -267,13 +268,11 @@ const ManagerCreateInternship = () => {
             />
             <label className="text-sm font-medium text-slate-700">This is a paid internship</label>
           </div>
-
           {formData.is_paid && (
             <div>
               <label className="block text-sm font-medium text-slate-700 mb-1">Stipend Amount (₹/month) *</label>
               <input
-                type="number"
-                step="1000"
+                type="number" step="1000"
                 value={formData.stipend_amount}
                 onChange={(e) => setFormData({ ...formData, stipend_amount: e.target.value })}
                 className="w-full max-w-xs px-4 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-primary-500 outline-none"
@@ -284,11 +283,10 @@ const ManagerCreateInternship = () => {
           )}
         </div>
 
-        {/* Submit */}
         {message && (
           <div className={`p-3 rounded-lg ${
-            message.includes('✅') ? 'bg-success-50 text-success-700' : 
-            message.includes('❌') ? 'bg-danger-50 text-danger-700' : 
+            message.includes('✅') ? 'bg-success-50 text-success-700' :
+            message.includes('❌') ? 'bg-danger-50 text-danger-700' :
             'bg-slate-50 text-slate-600'
           }`}>
             {message}
@@ -296,16 +294,10 @@ const ManagerCreateInternship = () => {
         )}
 
         <div className="flex gap-3">
-          <button
-            type="submit"
-            disabled={loading}
-            className="btn-primary flex-1"
-          >
+          <button type="submit" disabled={loading} className="btn-primary flex-1">
             {loading ? 'Creating...' : 'Create Internship'}
           </button>
-          <Link to="/manager" className="btn-secondary">
-            Cancel
-          </Link>
+          <Link to="/manager" className="btn-secondary">Cancel</Link>
         </div>
       </form>
     </div>

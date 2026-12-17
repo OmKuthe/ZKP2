@@ -36,20 +36,17 @@ class HashChainService:
         return hashlib.sha256(combined.encode()).hexdigest()
     
     def verify_hash(self, seed: str, counter: int, provided_hash: str) -> bool:
-        """
-        Verify that provided_hash matches SHA256(seed + ":" + counter)
-        """
+  
         expected = self.get_hash(seed, counter)
-        return expected == provided_hash
+        return expected.lower() == (provided_hash or "").lower()
     
     def get_next_hash(self, seed: str, counter: int) -> str:
         """Get the next hash (for the next counter value)"""
         return self.get_hash(seed, counter + 1)
     
-    def get_exit_hash(self, seed: str) -> str:
-        """Get the exit hash: SHA256(seed + ":exit")"""
-        combined = f"{seed}:exit"
-        return hashlib.sha256(combined.encode()).hexdigest()
+    def verify_exit_hash(self, seed: str, provided_hash: str) -> bool:
+        expected = self.get_exit_hash(seed)
+        return expected.lower() == (provided_hash or "").lower()
     
     def verify_exit_hash(self, seed: str, provided_hash: str) -> bool:
         """Verify the exit hash"""

@@ -1,5 +1,8 @@
+# backend/app/schemas/internship.py
 """
-Internship schemas
+Internship schemas.
+
+Step 7: added `type` field (onsite | online).
 """
 from pydantic import BaseModel
 from typing import Optional, List
@@ -10,9 +13,9 @@ class InternshipCreate(BaseModel):
     company_id: int
     name: str
     description: Optional[str] = None
+    type: Optional[str] = "onsite"            # ← NEW
     start_date: datetime
     end_date: datetime
-    # ✅ NEW
     daily_start_time: Optional[time] = None
     daily_end_time: Optional[time] = None
     is_paid: bool = False
@@ -22,6 +25,7 @@ class InternshipCreate(BaseModel):
 class InternshipUpdate(BaseModel):
     name: Optional[str] = None
     description: Optional[str] = None
+    type: Optional[str] = None                # ← NEW
     start_date: Optional[datetime] = None
     end_date: Optional[datetime] = None
     daily_start_time: Optional[time] = None
@@ -36,6 +40,7 @@ class InternshipResponse(BaseModel):
     company_id: int
     name: str
     description: Optional[str]
+    type: Optional[str] = 'onsite'            # ← NEW
     start_date: datetime
     end_date: datetime
     daily_start_time: Optional[time]
@@ -58,7 +63,7 @@ class InternshipAssignmentResponse(BaseModel):
     internship_id: int
     student_id: int
     is_active: bool
-    assigned_at: datetime
+    assigned_at: Optional[datetime] = None
 
     class Config:
         from_attributes = True

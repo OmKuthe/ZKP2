@@ -189,74 +189,58 @@ export function setWifiEnabled(enabled: boolean): void {
 
 async function runContinuity(): Promise<ContinuityResult> {
   if (!_config) {
-    return {
-      attempted: false,
-      verified: false,
-      counter: 0,
-      message: 'Loop not started',
-      error: 'not_started',
-    };
+    return { attempted: false, verified: false, counter: 0,
+             message: 'Loop not started', error: 'not_started' };
   }
 
   const nextCounter = _counter + 1;
   try {
     const hash = await getCounterHash(_config.seed, nextCounter);
+    console.log(
+      `🔐 [runContinuity] session=${_config.sessionId} counter=${nextCounter} ` +
+      `seed_prefix=${_config.seed.slice(0, 8)} sending_hash=${hash.slice(0, 16)}`
+    );
     const response = await studentAPI.verifyContinuity(_config.sessionId, hash);
     const data = response.data as {
-      verified: boolean;
-      message: string;
-      current_index: number;
+      verified: boolean; message: string; current_index: number;
       session_closed?: boolean;
     };
+    console.log('🔍 verify-continuity RAW response:', JSON.stringify(data));
 
-    // ── Chain break: session ended ──
     if (isSessionClosedResponse(data)) {
       console.warn(
         `🔴 [verificationLoop] Session ended by chain break (was counter ${_config ? _counter : '?'})`
       );
       const result: ContinuityResult = {
-        attempted: true,
-        verified: false,
-        counter: nextCounter,
-        message: `⛔ Chain broken — session ended`,
-        sessionEnded: true,
+        attempted: true, verified: false, counter: nextCounter,
+        message: `⛔ Chain broken — session ended`, sessionEnded: true,
       };
       _listeners.onContinuityResult?.(result);
       _listeners.onSessionEnded?.(data.message || 'chain_break');
-
-      // Stop the loop — no further API calls to the closed session
       stopLoop();
       return result;
     }
 
-    // ── Normal verified ──
     if (data.verified) {
       _counter = nextCounter;
       await persistCounter(_config.sessionId, nextCounter);
       const result: ContinuityResult = {
-        attempted: true,
-        verified: true,
-        counter: nextCounter,
+        attempted: true, verified: true, counter: nextCounter,
         message: `✅ Continuity #${nextCounter} verified`,
       };
       _listeners.onContinuityResult?.(result);
       return result;
     }
 
-    // ── Failed but session still active ──
     const result: ContinuityResult = {
-      attempted: true,
-      verified: false,
-      counter: nextCounter,
+      attempted: true, verified: false, counter: nextCounter,
       message: `❌ Continuity #${nextCounter} failed: ${data.message}`,
     };
     _listeners.onContinuityResult?.(result);
     return result;
   } catch (err: any) {
     const result: ContinuityResult = {
-      attempted: true,
-      verified: false,
-      counter: nextCounter,
+      attempted: true, verified: false, counter: nextCounter,
       message: `❌ Continuity #${nextCounter} network error`,
       error: err?.message || String(err),
     };

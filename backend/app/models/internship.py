@@ -1,6 +1,13 @@
 # backend/app/models/internship.py
 """
 Internship + InternshipAssignment models.
+
+Step 7 (online internships):
+  - New `type` column: 'onsite' (default) or 'online'.
+    * onsite → geofence ZKP required at check-in
+    * online → geofence skipped; face + heartbeat + (optional WiFi) still apply
+  - daily_start_time / daily_end_time are now nullable (some internships
+    don't have fixed working hours).
 """
 from sqlalchemy import (
     Column, Integer, String, Float, Boolean, DateTime, Time, ForeignKey,
@@ -22,6 +29,9 @@ class Internship(Base, TimestampMixin, SoftDeleteMixin):
 
     name = Column(String(255), nullable=False)
     description = Column(String(1024), nullable=True)
+
+    # NEW: onsite | online
+    type = Column(String(16), nullable=False, default="onsite", index=True)
 
     start_date = Column(DateTime(timezone=True), nullable=False)
     end_date = Column(DateTime(timezone=True), nullable=False)
@@ -48,13 +58,18 @@ class Internship(Base, TimestampMixin, SoftDeleteMixin):
     __table_args__ = (
         CheckConstraint("end_date > start_date", name="ck_internship_dates"),
         CheckConstraint(
-            "daily_end_time > daily_start_time",
+            "daily_start_time IS NULL OR daily_end_time IS NULL "
+            "OR daily_end_time > daily_start_time",
             name="ck_internship_daily_hours",
+        ),
+        CheckConstraint(
+            "type IN ('onsite', 'online')",
+            name="ck_internship_type",
         ),
     )
 
     def __repr__(self):
-        return f"<Internship(id={self.id}, name='{self.name}')>"
+        return f"<Internship(id={self.id}, name='{self.name}', type='{self.type}')>"
 
 
 class InternshipAssignment(Base, TimestampMixin, SoftDeleteMixin):
